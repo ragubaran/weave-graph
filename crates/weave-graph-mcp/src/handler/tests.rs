@@ -220,7 +220,8 @@ fn handle_tools_list() {
         + if cfg!(feature = "notes") { 2 } else { 0 }
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "policy-lint") { 1 } else { 0 }
-        + if cfg!(feature = "fts") { 1 } else { 0 };
+        + if cfg!(feature = "fts") { 1 } else { 0 }
+        + if cfg!(feature = "hygiene") { 1 } else { 0 };
     assert_eq!(tools.len(), expected);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"weave_repo_map"));

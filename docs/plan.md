@@ -821,13 +821,13 @@ _Feature description for [impl.md](impl.md#16-phase-14-core-aware-multi-threaded
 - **Deliberately left undone**: a `--threads` CLI flag (built instead as a `WEAVE_INDEX_THREADS` env var, to avoid rippling a new parameter through ~60 existing test call sites for a benchmark-only knob); per-stage timing instrumentation and a benchmark rewire (direct before/after measurement already answered what they existed to answer); a sharded multi-writer rebuild (its own proposed gate — "only if SQL still dominates after the write-path work" — was never triggered by real data).
 - **Status**: code-complete and verified in the working tree 2026-10-15 — **uncommitted to version control as of 2026-10-17**. See [impl.md](impl.md#16-phase-14-core-aware-multi-threaded-indexing-proposal-partially-implemented-uncommitted) for the full per-milestone breakdown (P14.1/P14.2 done, P14.3 partial, P14.4 not started). No schema bump, no new Cargo dependency, no feature flag — the default `weave index` path changed, not an opt-in one.
 
-## Phase 15: Code Hygiene Ternary Circuit
+## Phase 15: Pluggable Code Hygiene Scorer
 
-_Feature description for [impl.md](impl.md#17-phase-15-code-hygiene-ternary-circuit-proposed--not-started)'s Phase 15 — from `docs/proposal_hygine.md`, adapting an Apache-2.0 ternary code-hygiene circuit into `weave-graph` as a strictly opt-in `hygiene` Cargo feature with zero new dependencies._
+_Feature description for [impl.md](impl.md#17-phase-15-pluggable-code-hygiene-scorer-feature--hygiene-p151p154-done)'s Phase 15 — from `docs/proposal_hygine.md`, implemented as an opt-in, pluggable AST + SimHash hygiene scorer (`Option B`, `feature = "hygiene"`) with zero new Cargo dependencies._
 
-- A deterministic 31-signal function-level feature extractor (Tree-sitter ASTs plus graph-backed cross-file caller/callee signals already in SQLite) and a 2-bit packed ternary neural circuit evaluator (`weights.bin`, ~24 KiB via `include_bytes!`) — pure integer/fixed-point arithmetic, `#![deny(unsafe_code)]`, zero `unwrap()`/`expect()`, zero `.weave/graph.db` schema change, zero default-build binary-size impact.
-- `weave hygiene` CLI subcommand (`--path`, `--threshold`, `--format json|table`, `--fail-on`) and a `weave_hygiene` MCP tool, inheriting query-layer RBAC masking when `rbac` is enabled, plus optional advisory findings surfaced inside `weave pr-review` without coupling `pr-review` to `hygiene` when the feature is off.
-- **Status**: documented as proposed and not yet started — P15.1–P15.4 none started. See [impl.md](impl.md#17-phase-15-code-hygiene-ternary-circuit-proposed--not-started) for the full per-milestone breakdown.
+- Pluggable `HygieneAnalyzer` trait and `AstHygieneAnalyzer` (`weave-graph-core::hygiene` + `weave-graph-parse::hygiene`) reusing Tree-sitter ASTs and 40-dim SimHash duplicate-block detection, scored via deterministic `HygieneWeights` with `#![deny(unsafe_code)]`, zero `unwrap()`/`expect()`, zero `.weave/graph.db` schema change, and zero default-build impact.
+- `weave hygiene` CLI subcommand (`--file`, `--threshold`, `--format text|json`, `--fail-below`) and `weave_hygiene` MCP tool inheriting `RbacGuard`, plus optional `--hygiene` findings inside `weave pr-review` (`Severity::Warning`, escalating to `Blocker` inside `exported_touched` symbols).
+- **Status**: P15.1–P15.4 all done, 2026-12-01 (`92.66%` `--all-features` line coverage, `scripts/feature_isolation.sh hygiene` PASS with `0 us` query latency delta). See [impl.md](impl.md#17-phase-15-pluggable-code-hygiene-scorer-feature--hygiene-p151p154-done) for the full per-milestone breakdown.
 
 ---
 

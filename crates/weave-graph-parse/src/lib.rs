@@ -5,6 +5,8 @@
 pub mod audit;
 pub mod contract;
 mod extract;
+#[cfg(feature = "hygiene")]
+pub mod hygiene;
 mod language;
 #[cfg(feature = "docs")]
 pub mod markdown;

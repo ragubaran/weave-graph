@@ -55,6 +55,7 @@ pulldown-cmark = { version = "0.13", optional = true }
 
 [features]
 default = ["lang-extended"]
+hygiene = ["weave-graph-core/hygiene"]
 docs = ["dep:pulldown-cmark"]
 lang-extended = [
     "dep:tree-sitter-bash",

@@ -538,6 +538,7 @@ fn render_report_markdown(
     )
 }
 
+#[cfg(any(not(feature = "hygiene"), test))]
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn cmd_pr_review(
     root: &Path,
@@ -554,6 +555,81 @@ pub(crate) fn cmd_pr_review(
     lanes: &[String],
     check_remote: bool,
     history: Option<usize>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    cmd_pr_review_inner(
+        root,
+        base,
+        format,
+        out,
+        depth,
+        direction,
+        fail_on,
+        waive,
+        reason,
+        as_subject,
+        stack_base,
+        lanes,
+        check_remote,
+        history,
+        false,
+    )
+}
+
+#[cfg(feature = "hygiene")]
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn cmd_pr_review_with_hygiene(
+    root: &Path,
+    base: Option<&str>,
+    format: &str,
+    out: Option<&Path>,
+    depth: &str,
+    direction: &str,
+    fail_on: &str,
+    waive: &[String],
+    reason: Option<&str>,
+    as_subject: Option<&str>,
+    stack_base: Option<&str>,
+    lanes: &[String],
+    check_remote: bool,
+    history: Option<usize>,
+    hygiene: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    cmd_pr_review_inner(
+        root,
+        base,
+        format,
+        out,
+        depth,
+        direction,
+        fail_on,
+        waive,
+        reason,
+        as_subject,
+        stack_base,
+        lanes,
+        check_remote,
+        history,
+        hygiene,
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+fn cmd_pr_review_inner(
+    root: &Path,
+    base: Option<&str>,
+    format: &str,
+    out: Option<&Path>,
+    depth: &str,
+    direction: &str,
+    fail_on: &str,
+    waive: &[String],
+    reason: Option<&str>,
+    as_subject: Option<&str>,
+    stack_base: Option<&str>,
+    lanes: &[String],
+    check_remote: bool,
+    history: Option<usize>,
+    hygiene: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(limit) = history {
         return cmd_pr_review_history(root, limit);
@@ -604,6 +680,12 @@ pub(crate) fn cmd_pr_review(
         #[cfg(feature = "policy-lint")]
         findings.extend(policy_findings(root, &storage)?);
     }
+    #[cfg(feature = "hygiene")]
+    if hygiene {
+        findings.extend(collect_hygiene_findings(root, &storage, &report)?);
+    }
+    #[cfg(not(feature = "hygiene"))]
+    let _ = hygiene;
 
     let stale_behind = stale_base_commits_behind(root, check_remote, base);
 
@@ -743,6 +825,53 @@ pub(crate) fn cmd_pr_review(
         .into());
     }
     Ok(())
+}
+
+#[cfg(feature = "hygiene")]
+fn collect_hygiene_findings(
+    root: &Path,
+    storage: &weave_graph_store_sqlite::SqliteStorage,
+    report: &blast::BlastReport,
+) -> Result<Vec<Finding>, Box<dyn std::error::Error>> {
+    use weave_graph_core::hygiene::{HygieneAnalyzer, attach_enclosing_symbols};
+    let nodes = storage.all_nodes()?;
+    let analyzer = weave_graph_parse::hygiene::AstHygieneAnalyzer::default();
+    let exported: std::collections::HashSet<&str> = report
+        .exported_touched
+        .iter()
+        .map(|(s, _, _)| s.as_str())
+        .collect();
+    let mut out = Vec::new();
+    for rel in &report.changed_files {
+        let Ok(src) = std::fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        let mut h = analyzer.analyze_source(rel, &src);
+        attach_enclosing_symbols(&mut h, &nodes);
+        for sq in h.squiggles.into_iter().filter(|s| s.probability >= 0.55) {
+            let sym = sq.symbol_name.as_deref().unwrap_or("<file>");
+            let severity = if sq
+                .symbol_name
+                .as_deref()
+                .is_some_and(|s| exported.contains(s))
+            {
+                Severity::Blocker
+            } else {
+                Severity::Warning
+            };
+            out.push(Finding {
+                id: format!("hygiene-{}-{}-{}", sq.kind.as_str(), rel, sq.line),
+                severity,
+                message: format!(
+                    "[{:.2} {}] in `{sym}` ({rel}:L{})",
+                    sq.probability,
+                    sq.kind.as_str(),
+                    sq.line
+                ),
+            });
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

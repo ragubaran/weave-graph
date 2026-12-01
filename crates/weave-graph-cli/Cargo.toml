@@ -89,6 +89,7 @@ viz = []
 # aggregation needs those modules, both gated on it. `policy-lint` is an
 # optional add-on (unlocks one more finding source), not forced.
 pr-review = ["federation"]
+hygiene = ["weave-graph-core/hygiene", "weave-graph-parse/hygiene", "weave-graph-mcp/hygiene"]
 team = ["docs", "federation", "fts", "vector"]
 custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review"]
 watch = ["dep:notify"]

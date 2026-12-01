@@ -519,6 +519,20 @@ impl McpHandler {
                     "required": ["file"]
                 }),
             },
+            #[cfg(feature = "hygiene")]
+            ToolDefinition {
+                name: "weave_hygiene".to_string(),
+                description: "Deterministic AST + SimHash code hygiene evaluation for one file or inline snippet (feature: hygiene).".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "File path to attribute against indexed AST symbols" },
+                        "source": { "type": "string", "description": "Optional inline source text (reads from disk if omitted)" },
+                        "threshold": { "type": "number", "description": "Minimum squiggle probability to report (default: 0.55)" }
+                    },
+                    "required": ["path"]
+                }),
+            },
         ];
 
         json!({ "tools": tools })
@@ -593,6 +607,8 @@ impl McpHandler {
             "weave_policy_lint" => self.call_policy_lint(guard_ref),
             "weave_check_freshness" => self.call_check_freshness(),
             "weave_verify" => self.call_verify(&args),
+            #[cfg(feature = "hygiene")]
+            "weave_hygiene" => self.call_hygiene(&args, guard_ref),
             _ => CallToolResult::err(format!("Unknown tool: {name}")),
         };
         self.append_watch_staleness(&mut tool_result);
@@ -682,6 +698,19 @@ impl McpHandler {
             Ok(result) => CallToolResult::ok(result.text),
             Err(e) => CallToolResult::err(format!("error: {e}")),
         }
+    }
+
+    #[cfg(feature = "hygiene")]
+    fn call_hygiene(&self, args: &Value, guard: GuardRef) -> CallToolResult {
+        let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
+            return CallToolResult::err("Missing 'path' parameter");
+        };
+        let source = args.get("source").and_then(|v| v.as_str());
+        let threshold = args
+            .get("threshold")
+            .and_then(|v| v.as_f64())
+            .map_or(0.55, |v| v as f32);
+        crate::hygiene::run_weave_hygiene(&*self.storage.borrow(), path, source, threshold, guard)
     }
 
     fn call_repo_map(

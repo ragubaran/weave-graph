@@ -35,6 +35,7 @@ http-compression = ["dep:flate2"]
 # (weave-graph-core's synonym query expansion + weave-graph-store-sqlite's
 # exhaustive symbol_fts scan) rather than a new regex dependency.
 fts = ["weave-graph-core/fts", "weave-graph-store-sqlite/fts"]
+hygiene = ["weave-graph-core/hygiene", "weave-graph-parse/hygiene"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
