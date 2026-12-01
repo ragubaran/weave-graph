@@ -762,8 +762,12 @@ pub(crate) fn full_reindex(
     // Pass 2 replays this instead of re-running tree-sitter over every file
     // a second time (the roadmap's "double-parse" finding).
     let spill_path = weave_dir.join("edges.spill");
-    if spill_path.exists() {
-        fs::remove_file(&spill_path)?;
+    // `symlink_metadata` (not `exists`) so a symlink left at this path is
+    // removed rather than followed into an attacker-chosen target.
+    match fs::symlink_metadata(&spill_path) {
+        Ok(_) => fs::remove_file(&spill_path)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
     // `open_rebuild` disables per-commit fsync while staging into the
     // disposable `.rebuild` file before `promote_rebuild` renames it live.
@@ -779,7 +783,14 @@ pub(crate) fn full_reindex(
     let mut total_symbols = 0usize;
     let mut pending_rows = 0usize;
     let nodes_start = Instant::now();
-    let mut spill_writer = BufWriter::new(fs::File::create(&spill_path)?);
+    // `create_new` (O_CREAT|O_EXCL) refuses to open through an existing
+    // symlink, so a TOCTOU-planted link at this path is never followed.
+    let mut spill_writer = BufWriter::new(
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&spill_path)?,
+    );
     parse_files_bounded(
         root,
         files,
