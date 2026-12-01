@@ -667,12 +667,8 @@ impl McpHandler {
         CallToolResult::ok(text)
     }
 
-    /// `weave_verify`: phantom-symbol check for one file
-    /// (`docs/proposal-skylos.md` §3.5). `isError: true` reflects a
-    /// lookup failure (no storage, bad args), not a `fail` verdict —
-    /// `fail`/`pass` are both `isError: false` results the agent reads
-    /// from the leading `✅`/`❌` in the text, the same convention
-    /// `weave_policy_lint` already uses for its own lint verdict.
+    /// `weave_verify`: phantom-symbol check for one file. `isError: true`
+    /// reflects a lookup failure (no storage, bad args), not a `fail` verdict.
     fn call_verify(&self, args: &Value) -> CallToolResult {
         let Some(file) = args.get("file").and_then(|v| v.as_str()) else {
             return CallToolResult::err("Missing 'file' parameter");

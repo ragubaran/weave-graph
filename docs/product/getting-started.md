@@ -63,7 +63,7 @@ weave report                   # writes WEAVE_REPORT.md + interactive .canvas fi
 weave serve --mcp              # starts local MCP server for AI coding agents
 ```
 
-`.weave/` is where `weave` keeps its index — `weave init` configures `.weave/*` and `!.weave/config.toml` in `.gitignore` and/or `.ignore` so that `.weave/config.toml` can be tracked in version control while derived cache databases are ignored. In addition, `weave init` automatically provisions `.mcp.json` with the `weave` MCP server configuration, enabling seamless zero-config setup for AI coding assistants (Claude Code, Cursor, Windsurf, Antigravity, Gemini, etc.) while non-destructively preserving existing servers like `graft`.
+`.weave/` is where `weave` keeps its index — `weave init` configures `.weave/*` and `!.weave/config.toml` in `.gitignore` and/or `.ignore` so that `.weave/config.toml` can be tracked in version control while derived cache databases are ignored. In addition, `weave init` automatically provisions `.mcp.json` with the `weave` MCP server configuration, enabling seamless zero-config setup for AI coding assistants (Claude Code, Cursor, Windsurf, Antigravity, Gemini, etc.) while non-destructively preserving existing servers like `filesystem`.
 
 ### Querying the Graph
 

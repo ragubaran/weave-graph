@@ -46,7 +46,7 @@ weave init [--mode single|multiple]
    }
    ```
 
-   - **Non-destructive & Merging**: If `.mcp.json` already exists (e.g. configuring `graft`, `filesystem`, or custom servers), existing servers and properties are preserved.
+   - **Non-destructive & Merging**: If `.mcp.json` already exists (e.g. configuring `filesystem` or custom servers), existing servers and properties are preserved.
    - **Zero-Config Agent Support**: Supported out of the box by Claude Code, Cursor, Windsurf, Google Antigravity, Gemini Code Assist, GitHub Copilot, Codex, OpenCode, Hermes Agent, and Kiro.
 3. **Smart Ignore File Management (`.gitignore` & `.ignore`)**:
    - Ensures runtime databases, locks, and rebuild staging swap files (`.weave/*`) are excluded from Git commits and fast searchers like `ripgrep`, while `.weave/config.toml` remains tracked and committable in version control.
@@ -141,7 +141,7 @@ weave blast --base <ref> [--format md|json] [--out <file>] [--depth <n>] [--dire
 
 ### `weave pr-review` (feature: `pr-review`, Custom tier only)
 
-Risk-scored, consolidated PR review artifact (`docs/proposal-pr.md`, `impl.md` §13 Phase 11 — all eleven milestones done): reuses `weave blast`'s own diff/traversal for a deterministic risk header, then aggregates `check-contracts`-style contract drift, `policy lint` violations, and `weave verify`'s phantom-symbol check into one severity-ranked findings list.
+Risk-scored, consolidated PR review artifact (`impl.md` §13 Phase 11 — all eleven milestones done): reuses `weave blast`'s own diff/traversal for a deterministic risk header, then aggregates `check-contracts`-style contract drift, `policy lint` violations, and `weave verify`'s phantom-symbol check into one severity-ranked findings list.
 
 ```bash
 weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>] [--direction callers|callees|both] [--fail-on blocker|warning|info|never] [--waive <finding-id>]... [--reason <text>] [--stack-base <ref>|auto] [--lane <ref>]... [--check-remote] [--history [<n>]] [--path <dir>]

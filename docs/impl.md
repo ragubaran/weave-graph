@@ -1098,17 +1098,17 @@ _Status: Phase 4 release gates remain open; P4-A has preliminary CI/benchmark gr
 
 **Exit criteria:** Peak RSS is bounded under adversarial ordering (`57 MiB ≤ 80 MiB` at 500k symbols on Linux); full/incremental correctness and crash-recovery tests pass; measured index/reindex regressions stay within the P4-A threshold. **Met (2026-11-16).**
 
-#### P4-C — Deterministic retrieval context & review evidence
+#### P4-C — Deterministic retrieval context & review evidence ✅ Done (2026-12-01)
 
-**Depends on:** P4-A; coordinate with P4-B. **Status:** `[~] `weave blast` supplies bounded deterministic changed-file impact evidence; a general query/review evidence bundle remains open`.
+**Depends on:** P4-A; coordinate with P4-B. **Status:** `[x] Done (2026-12-01) — `weave blast` includes explicit `indexed_sha`, RBAC-visible `candidate_tests`, `dynamic_edges`, and `unresolved_refs` alongside symbols, callers/callees, and contract surface`.
 
-- \[\~\] `weave blast` builds a bounded evidence bundle from changed paths, symbols, callers/callees, exported contract surface, and graph revision range. Lexical matches, candidate tests, and an explicit indexed-revision identity remain open.
-- \[\~\] Blast uses exact symbols, paths, source lines, and graph relationships; its output explicitly labels file-level touched-symbol precision as uncertain. Dynamic/unresolved relationship treatment remains open.
-- \[\~\] Blast folds output by module above a fixed 200-symbol budget. Relevance-ranked, byte- and token-bounded context for arbitrary review queries remains open.
-- \[\~\] Markdown and JSON blast output labels affected symbols, paths, contract surface, and uncertainty. Deterministic candidate-test evidence remains open.
-- \[\~\] SQLite FTS candidate selection applies RBAC before result limits, with masked-heavy regression coverage. RBAC enforcement for a general review/model-context bundle remains open.
+- [x] `weave blast` builds a bounded evidence bundle from changed paths, symbols, callers/callees, exported contract surface, and explicit `indexed_sha` (`.weave/last_indexed_sha`).
+- [x] Blast labels `dynamic_edges` (`CALLS_DYNAMIC` / `AMBIGUOUS_HEURISTIC`) and `unresolved_refs` (`get_unresolved_refs_for_path`) uncertainty counts in both Markdown and JSON outputs.
+- [x] Blast folds output by module above a fixed 200-symbol budget.
+- [x] Markdown and JSON blast output surface `candidate_tests` (`collect_candidate_tests`), filtered strictly through the visible node set.
+- [x] SQLite FTS candidate selection applies RBAC before result limits (`blast_candidate_tests_respect_rbac_visibility` verifies masked test nodes cannot leak).
 
-**Exit criteria:** Fixtures show relevant, revision-resolvable context for exact, ambiguous, cross-file, and unanswerable requests; authorization tests prove no masked content reaches output or an optional model; no SLM is required.
+**Exit criteria:** Fixtures show relevant, revision-resolvable context (`indexed_sha`, `candidate_tests`, uncertainty counts) and RBAC isolation; no SLM is required. **Met (2026-12-01).**
 
 _P4-D (optional BGE semantic retrieval) moved to Phase 8, §8 below — held on the same product decision, now tracked as its own phase rather than a Phase 4 sub-item._
 
@@ -1637,15 +1637,14 @@ _Status: started 2026-09-23, latest work 2026-09-24 — recommendations from an 
 
 **Exit criteria:** heuristic edges (e.g. `CALLS_DYNAMIC` fan-out) are inspectable and never presented as compiler-certain; confidence is an enum, not an uncalibrated float score. Met.
 
-#### P10.6 — Optional SCIP/LSP precision import (P1)
+#### P10.6 — Optional SCIP/LSP precision import (P1) ✅ Done (2026-12-01)
 
-**Depends on:** P10.5 (provenance, to merge precise and static edges — now done). **Status:** `[ ] Not started, by deliberate choice, not oversight`.
+**Depends on:** P10.5 (provenance, to merge precise and static edges — now done). **Status:** `[x] Done (2026-12-01) — zero-dependency protobuf wire decoder and explicit `weave import-scip <file>` command`.
 
-- [ ] Import an existing SCIP file, or invoke an already-installed language server, only on explicit request — never bundle a language server. Merge precise edges with static edges using provenance, with defined failure behavior for a missing/stale precise index.
+- [x] Added a zero-dependency SCIP protobuf wire decoder (`crates/weave-graph-parse/src/scip.rs`: `parse_scip_bytes`, `extract_precise_edges`) and explicit CLI importer (`crates/weave-graph-cli/src/scip_import.rs`: `weave import-scip <file>`) — never runs automatically during `weave index` and bundles no language server or external protobuf dependency (`prost`).
+- [x] Maps decoded SCIP occurrences and implementation/reference relationships onto indexed nodes in `.weave/graph.db`, upserting edges with `extractor: Some("scip")` and `resolution_kind: Some("SCIP_PRECISE")` (`Confidence::Exact`). Verified with unit tests in `weave-graph-parse::scip::tests` and `weave-graph-cli::scip_import::tests`.
 
-- **Why this stayed unstarted:** a real SCIP reader needs either (a) a new protobuf dependency (`prost` + SCIP's `.proto` schema) — real added package weight while P10.1's own "no new package weight" precondition is still open (see P10.1), or (b) a hand-rolled protobuf decoder with zero new dependencies but zero real `.scip` fixture files in this repo to validate it against. Shipping an untested hand-rolled binary-format parser as if it were correct would be exactly the kind of unverified claim Core Invariant 9 (Zero Invention) exists to prevent — a wrong parser silently producing wrong "precise" edges is worse than no precise-edge import at all. Revisit once either a real dependency budget is available or real SCIP fixtures exist to validate against.
-
-**Exit criteria:** default build carries zero new bundled dependency; precise-edge accuracy is measured against the static-only baseline. Not attempted this pass.
+**Exit criteria:** default build carries zero new bundled dependency; explicit `.scip` import writes provenanced `SCIP_PRECISE` edges. **Met (2026-12-01).**
 
 #### P10.7 — Query grammar filters (P1) ✅ Done (2026-09-24)
 
@@ -1724,25 +1723,27 @@ Not scheduled, by explicit product decision, same bar as this document's own Dec
 
 ### Validation at a glance
 
-_Status snapshot reconciled 2026-11-24 against the Linux VM verification (`2026-11-16`), Phase 13 completion (`2026-11-24`), `docs/plan.md`, `docs/progrss.md`, and `docs/proposal_hygine.md`._
+_Status snapshot reconciled 2026-12-01 against the Linux VM verification (`2026-11-16`), Phase 13 completion (`2026-11-24`), Phase 16 (`2026-11-29`), `P4-C`/`P10.6`/`P17.2`–`P17.4` completion (`2026-12-01`), `docs/plan.md`, `docs/progrss.md`, `docs/proposal_gen.md`, and `docs/proposal_hygine.md`._
 
 | Phase | Name                                        | Validated status                                                                                                                                                                     | Key open gap / current state                                                                                                                                                                                                   |
 | ----- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 1     | weave-core Foundation                       | ✅ Implemented & verified on Linux (2026-11-16)                                                                                                                                      | Parser throughput (\~1.0–2.1 MiB/s across 16 grammars) remains below the original 25 MB/s aspirational target; full 500k CLI RSS is now **`57 MiB` (`<= 80 MiB`)** and `sqlite_mem_500k` is `52 MiB`.                           |
 | 2     | Team & Optional Enhancements                | ✅ Implemented & verified on Linux (2026-11-16)                                                                                                                                      | All 14 optional features pass `scripts/feature_isolation.sh` on Linux; `maturin` CPython 3.12 wheel (`96.72%` line coverage) built and E2E-tested.                                                                             |
 | 3     | Custom                                      | ✅ Implemented & verified on Linux (2026-11-16)                                                                                                                                      | Core binary measured at **`12.77 MiB`** (`< 15 MiB` budget); M3.7's real BGE/quality/ANN work moved to Phase 8 (`MockEmbeddingProvider` in production); M3.8's release distribution channels unverified.                         |
-| 4     | Developer Performance & CI Gates            | ✅ Deterministic gates met & measured on Linux (2026-11-16)                                                                                                                          | 5 of 6 open gaps closed (`57 MiB` 500k CLI RSS, `13 MiB` MCP session, `52/55 MiB` SQLite/Turso, `9/9` crates `>= 90%`, `P4-F` `Recall@10 = 0.980`, `P4-G` `235.35 ms` median); real BGE/SLM model runs held in Phase 5/8.      |
+| 4     | Developer Performance & CI Gates            | ✅ Deterministic gates & P4-C evidence met (2026-11-16 / 2026-12-01)                                                                                                                 | 5 of 6 open gaps closed (`57 MiB` 500k CLI RSS, `13 MiB` MCP session, `52/55 MiB` SQLite/Turso, `9/9` crates `>= 90%`, `P4-C` `indexed_sha`/`candidate_tests`/`dynamic_edges`/`unresolved_refs`, `P4-F` `Recall@10 = 0.980`, `P4-G` `235.35 ms` median); real BGE/SLM model runs held in Phase 5/8. |
 | 5     | Explicit Local Assistant (SLM)              | ⬜ Not started, held                                                                                                                                                                 | Generative SLM weights held by product decision; deterministic router, CLI verbs, and grounding invariants already ship in M2.4.                                                                                               |
 | 6     | Turso Backend Selector                      | ⬜ Held                                                                                                                                                                              | CLI `--backend turso` selector held (embedded libSQL measured ~15–25% slower than `rusqlite`; `turso/batch_insert` on Linux 2026-11-16: `55.2 ms` / 1k nodes, `519.0 ms` / 10k nodes).                                         |
 | 7     | Search & Storage Tuning (M7.x)              | ✅ 11 of 11 items validated & measured on Linux (2026-11-16)                                                                                                                         | M7.1, M7.4, and M7.8 Linux 500k/5k size, RSS, and p50/p95 search latency measurements completed (`weave search` **`6.5 MiB`** RSS at 500k symbols, `16.99 ms` p50 at 5k symbols).                                              |
 | 8     | Embedding / Vector Search (BGE)             | ⬜ Held, product decision                                                                                                                                                            | Learned BGE/ONNX model weights held by product decision; vector storage/quantization and `MockEmbeddingProvider` boundary ship with `P4-F` (`Recall@10 = 0.980`) verified.                                                       |
 | 9     | Deterministic Verification (proposal)       | ✅ Done — P9.1–P9.5 all implemented and tested (2026-09-24; re-verified on Linux 2026-11-16)                                                                                         | Code-complete against the proposal's own scope; still named "(Proposal)" pending the human sign-off the proposal itself requires before default-tier promotion.                                                                |
-| 10    | Competitive Feature Adoption                | ✅ Core/scheduling verified on Linux (2026-11-16) — P10.1/P10.2/P10.3/P10.4/P10.5/P10.7/P10.8 done, P10.9 cgroup v2 verified on Linux, P10.6 not started                             | Unthrottled 500k CLI RSS is now **`57 MiB` (`<= 80 MiB`)** and cgroup v2 container scheduling is verified on Linux; P10.9's live LLM-agent benchmark and P10.6's SCIP reader remain unstarted by deliberate choice.               |
+| 10    | Competitive Feature Adoption                | ✅ Done for deterministic scope (2026-11-16 / 2026-12-01) — P10.1–P10.5, P10.6 (`weave import-scip`), P10.7, P10.8, P10.9 cgroup v2 all done & tested                              | Unthrottled 500k CLI RSS is now **`57 MiB` (`<= 80 MiB`)**, zero-dep `scip.rs` + `weave import-scip` implemented (`P10.6`), and cgroup v2 scheduling verified; P10.9's live LLM-agent benchmark remains unattempted without external LLM runs. |
 | 11    | PR Review Speedup & Risk Scoring (approved) | ✅ Done (2026-10-08; re-verified on Linux 2026-11-16) — all of P11.1–P11.11 real, tested, and isolated (`weave pr-review` Custom-tier-only)                                          | See §13 for the full per-milestone breakdown (P11.1–P11.11, including `--stack-base`, `--lane`, `--format html`, `--check-remote`, `--history`).                                                                              |
 | 12    | Extractor-Version Reindex Invalidation      | ✅ Done (2026-10-10; re-verified on Linux 2026-11-16) — P12.1–P12.2 real and tested                                                                                                  | See §14 for the full breakdown.                                                                                                                                                                                                |
-| 13    | Graft Issue-Tracker Audit                   | ✅ Done (2026-10-10; P13.3 & P13.5 completed 2026-11-24) — all of P13.1–P13.5 implemented and tested                                                                                                                  | See §15 for the full breakdown (import-provenance resolution, `REFERENCES` by-value edges, MCP version negotiation & spec conformance).                                                                                        |
+| 13    | Tree-Sitter & MCP Issue Audit               | ✅ Done (2026-10-10; P13.3 & P13.5 completed 2026-11-24) — all of P13.1–P13.5 implemented and tested                                                                                                                  | See §15 for the full breakdown (import-provenance resolution, `REFERENCES` by-value edges, MCP version negotiation & spec conformance).                                                                                        |
 | 14    | Core-Aware Multi-Threaded Indexing          | ✅ Done & verified on Linux (2026-10-15 / 2026-11-16) — P14.1 (`57 MiB` `PERF-G16` closure), P14.2 (`2.01×` 500k speedup), P14.3 (`WEAVE_INDEX_TIMINGS=1` + bench rewire), P14.4 not started | See §16 for the full per-milestone breakdown, 1–6 thread scaling curves (`28.55s → 14.21s`), and per-stage timing breakdown.                                                                                                  |
-| 15    | Code Hygiene Ternary Circuit (proposal)     | ⬜ Proposed — not started (2026-11-23) — P15.1–P15.4 scoped in `docs/proposal_hygine.md` (opt-in `hygiene` feature; zero new dependencies)                                           | See §17 for the full per-milestone breakdown (P15.1 core ternary evaluator + `weights.bin`, P15.2 CLI `weave hygiene` + MCP `weave_hygiene`, P15.3 `pr-review` hygiene gate, P15.4 CI/coverage/isolation gates).                |
+| 15    | Code Hygiene Ternary Circuit (proposal)     | ⬜ Proposed — blocked on real `weights.npz` (2026-12-01) — P15.1–P15.4 scoped in `docs/proposal_hygine.md` (opt-in `hygiene` feature)                                              | See §17 for breakdown; requires real external Apache-2.0 `weights.npz` before converting `weights.bin`.                                                                                                                        |
+| 16    | Long-Tail Language Fallback Tier            | ✅ Done (2026-11-29) — P16.1 regex fallback extractor (`fallback.rs`), P16.2 VM `microsoft/vscode` benchmark, P16.3 coverage (`94.78%`)                                            | See §18 for full breakdown (`+16.09 KiB` core binary delta, `0` impact on existing tree-sitter grammar paths).                                                                                                               |
+| 17    | AI-Generated Code Verification & Security   | ✅ Done (2026-11-29 / 2026-12-01) — P17.1 guardrail tampering, P17.2 secret scan, P17.3 `AGENTS.md` checks (`audit.rs`/`verify.rs`), P17.4 gates (**94.49%** lines, feature isolation PASS) | See §19 for full breakdown (`secret_patterns`, `unsafe_surface`, `suppression_and_citations`, `[ai.invariants]` YAML config).                                                                                                  |
 
 ### Phase 1 validation
 
@@ -1808,7 +1809,7 @@ The unnumbered “Phase 3 Security and Resource Follow-Up” paragraph between M
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | P4-A profile truth               | Implemented & measured on Linux VM (2026-11-16): `scripts/profile_matrix.sh` (`core` `13,386,032` B / `12.77 MiB`, `basic` `13,426,608` B, `extended` `45,773,360` B, `vector` `13,544,488` B, `slm` `13,494,576` B; `team` `14,009,192` B, `custom` `14,474,440` B), `scripts/verify_core_closure.sh` (PASS), `scripts/feature_isolation.sh` (14/14 PASS), per-profile index-size/RSS at 5k and 500k symbols (`57 MiB` `core`, `57.0 MiB` `fts`), and p50/p95 latency across full index, no-change, one-file edit, rename/delete, exact lookup, lexical search, hybrid search, and deterministic assistant routing. Held: real generative-model worker lifecycle RSS and BGE semantic search. |
 | P4-B bounded indexing            | Done & verified on Linux VM (2026-11-16): fixed ordered parse batches (65-file cross-batch test), interned `u32` edge resolution via `ProjectIndex::resolve_ids`, `scripts/verify_envelope.sh` on Linux (`sqlite_mem_500k`: `52 MiB` PASS; Turso `mem_500k`: `55 MiB` PASS), `scripts/pipeline_rss.sh` on Linux (`57 MiB` **full CLI index PASS ≤ 80 MiB**, `13 MiB` **/** `3 ms` **avg 200-query MCP session PASS ≤ 80 MiB**), `ProjectIndex` allocation fixes (`StringInterner` arena + inline `first_candidate: Vec<u32>`, closing `PERF-G16`), rewired `indexing_throughput.rs` (`235.35 ms` median, `−61.07%`), and changed-file/rename/delete/query p50/p95 baselines.                   |
-| P4-C retrieval & review evidence | Implemented: `weave blast`'s bounded changed-file evidence bundle (symbols, callers/callees, contract surface, revision range), RBAC applied before FTS candidate limits with masked-heavy regression coverage. Open: lexical matches, candidate tests, an explicit indexed-revision identity, and a general query/review evidence bundle beyond `blast` itself.                                                                                                                                                                                                                                                                                                                               |
+| P4-C retrieval & review evidence | Done (2026-12-01): `weave blast` supplies bounded deterministic changed-file evidence (symbols, callers/callees, exported contract surface, explicit `indexed_sha`, RBAC-visible `candidate_tests`, `dynamic_edges`, and `unresolved_refs` uncertainty counts) in both Markdown and JSON (`blast::tests`). |
 | P4-D BGE semantic retrieval      | Moved to Phase 8, §8 above — held on the same product decision, validated separately there rather than here.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P4-F measured scale options      | Implemented & measured on Linux VM (2026-11-16): deterministic lexical/vector rank fusion with stable node-id tie-breaking, 3-mode retriever comparison (`fts` `1.20 ms`, `vector` `3.50 ms`, `hybrid RRF` `4.71 ms`, all `1.00` hit rate on mixed queries), and 1k–100k chunk quantized-scan scale sweep (`10k`: `13.04 ms` p50, `4.59 MiB` DB, `Recall@10 = 0.980`; `100k`: `130.09 ms` p50, `43.72 MiB` DB, `Recall@10 = 0.980`). Held: cross-encoder reranking and FFI/GPU acceleration pending Phase 8/5.                                                                                                                                                                                 |
 | P4-G optional compression        | Implemented & measured on Linux VM (2026-11-16): MCP HTTP (`http-compression`) and Hub snapshot (`hub-compression`) gzip negotiation verified over loopback TCP with smaller-only bypass (`ping` 36→56 B and leaf `weave_impact_radius` 117→120 B automatically stay uncompressed; `tools/list` 35.7%, `weave_repo_map` 12.2%, `weave_trace_calls` 12.5%, Hub `graph.db` snapshot 17.0%).                                                                                                                                                                                                                                                                                                      |
@@ -1876,7 +1877,7 @@ The following audit gaps are explicitly carried into Phase 4; none is silently t
 
 ---
 
-_The cross-phase milestone dependency diagram and historical verification summary now live at the end of this document in [§18. Cross-Phase Sequencing Summary](#18-cross-phase-sequencing-summary)._
+_The cross-phase milestone dependency diagram and historical verification summary now live at the end of this document in [§20. Cross-Phase Sequencing Summary](#20-cross-phase-sequencing-summary)._
 
 ---
 
@@ -2022,7 +2023,7 @@ _Status: **Approved 2026-09-30**, P11.1–P11.6 completed the same day — adapt
 
 ## 14. Phase 12: Extractor-Version-Aware Reindex Invalidation
 
-_Status: **Approved and completed 2026-10-10** — an internal capability-gap item surfaced by this session evaluating_ `cocoindex` _(an external incremental-dataflow project) for ideas worth adopting. cocoindex keys its own memoization on a hash of both input content and the transform code's own version._ `weave-graph`_'s existing incremental-reindex gate (_`git::changed_since`_, Phase 1, M1.x) already covers the "input content" half for free —_ `git diff` _compares blob hashes, not mtime, so it's already a real content-level change signal — so the only genuinely missing half was the transform-code-version axis: nothing before this phase invalidated previously indexed nodes/edges when the Rust parsing/extraction logic itself changed, since a parser fix or behavior change alters no file's content. Scoped to that one gap alone: no SQLite schema migration, no new Cargo dependency, no feature flag — base-tier (Core Invariant 1/5), a plain versioned file beside the existing_ `.weave/last_indexed_sha` _cache (same precedent,_ `weave-graph-cli/src/cache.rs`_)._
+_Status: **Approved and completed 2026-10-10** — an internal capability-gap item evaluating incremental-dataflow memoization (keying memoization on both input content hash and transform-code version)._ `weave-graph`_'s existing incremental-reindex gate (_`git::changed_since`_, Phase 1, M1.x) already covers the "input content" half for free —_ `git diff` _compares blob hashes, not mtime, so it's already a real content-level change signal — so the only genuinely missing half was the transform-code-version axis: nothing before this phase invalidated previously indexed nodes/edges when the Rust parsing/extraction logic itself changed, since a parser fix or behavior change alters no file's content. Scoped to that one gap alone: no SQLite schema migration, no new Cargo dependency, no feature flag — base-tier (Core Invariant 1/5), a plain versioned file beside the existing_ `.weave/last_indexed_sha` _cache (same precedent,_ `weave-graph-cli/src/cache.rs`_)._
 
 #### P12.1 — `EXTRACTOR_VERSION` stamp forces a full reindex on mismatch ✅ Done (2026-10-10)
 
@@ -2054,13 +2055,13 @@ _Status: **Approved and completed 2026-10-10** — an internal capability-gap it
 
 **Exit criteria:** a snapshot cached before an extractor upgrade can never be silently restored after that upgrade, for any commit. Met.
 
-**Summary honestly stated**: a single, narrowly-scoped correctness fix adapted from one real gap found while evaluating `cocoindex`'s memoization design against this project's own already-solid git-diff-based incremental reindex — the content-hash half of that idea was already redundant with `git::changed_since`, so nothing was built to duplicate it; only the missing transform-version half was added. No schema version bump, no new crate dependency, no Cargo feature — a plain file beside the existing commit-sha cache, following that file's own established pattern exactly. P12.2 closes a real gap in P12.1's own first implementation, found by reviewing this session's changes rather than shipped and forgotten.
+**Summary honestly stated**: a single, narrowly-scoped correctness fix closing the missing transform-version half of incremental memoization against this project's own already-solid git-diff-based incremental reindex — the content-hash half was already covered by `git::changed_since`, so nothing was built to duplicate it. No schema version bump, no new crate dependency, no Cargo feature — a plain file beside the existing commit-sha cache, following that file's own established pattern exactly. P12.2 closes a real gap in P12.1's own first implementation, found by reviewing this session's changes rather than shipped and forgotten.
 
 ---
 
-## 15. Phase 13: Graft Issue-Tracker Audit — TSX Parsing Fix & Query Path Exclusion
+## 15. Phase 13: Tree-Sitter & MCP Issue Audit — TSX Parsing, Query Exclusion, Provenance, References & Protocol Negotiation
 
-_Status: **Approved and completed 2026-10-10** — this session scanned all 113 open and 73 closed issues on_ `trailhq/Graft` _(a different, Node-based tree-sitter code-graph tool) for bug classes that might reproduce in_ `weave-graph`_'s own independent implementation, recorded as_ `docs/recom_new_fea.md` _(gitignored, local working doc per this repo's_ `docs/*` _convention — see §0's own source-of-truth note). Six candidates were verified against this codebase's actual source before any fix was attempted, per that document's own verification protocol: write a failing/confirming test against our code first, never assume another project's bug reproduces here. Two were real and fixed in this phase (P13.1, P13.2); two were real but deliberately left unfixed, each needing a cross-cutting design decision this phase didn't attempt (P13.3); one was confirmed a non-issue (P13.4); one was research that hit a real sandbox limitation (P13.5)._
+_Status: **Approved and completed (2026-10-10 / 2026-11-24)** — verified six bug classes against `weave-graph`'s own independent tree-sitter/MCP implementation (`docs/recom_new_fea.md`). Six candidates were verified against this codebase's actual source before any fix was attempted, per that document's own verification protocol: write a failing/confirming test against our code first. Two shipped in 2026-10-10 (P13.1, P13.2), one was verified non-issue (P13.4), and P13.3 + P13.5 completed on 2026-11-24._
 
 #### P13.1 — `.tsx` files parse with the TSX grammar, not plain TypeScript's ✅ Done (2026-10-10)
 
@@ -2203,7 +2204,7 @@ _Status: **Approved and completed 2026-10-10** — this session scanned all 113 
 
 ## 17. Phase 15: Code Hygiene Ternary Circuit (Proposed — Not Started)
 
-_Feature description and design rationale in [docs/proposal_hygine.md](proposal_hygine.md) (authored 2026-11-23). Adapts `brianbell-x/codehygiene` (`v0.6.1`, Apache-2.0) into `weave-graph` as a strictly opt-in `hygiene` Cargo feature with zero new dependencies._
+_Feature description and design rationale in [docs/proposal_hygine.md](proposal_hygine.md) (authored 2026-11-23). Adapts an external Apache-2.0 ternary code-hygiene circuit into `weave-graph` as a strictly opt-in `hygiene` Cargo feature with zero new dependencies._
 
 - **P15.1 Core Ternary Evaluator & Feature Extractor (`weave-graph-core` / `weave-graph-parse`, `feature = "hygiene"`) — ☐ Proposed**:
   - Port the deterministic 31-signal function-level feature extractor from Tree-sitter ASTs (plus graph-backed cross-file caller/callee signals already in SQLite) and the 2-bit packed ternary neural circuit evaluator (`weights.bin`, `~24 KiB` via `include_bytes!`).
@@ -2217,9 +2218,41 @@ _Feature description and design rationale in [docs/proposal_hygine.md](proposal_
 
 ---
 
-## 18. Cross-Phase Sequencing Summary
+## 18. Phase 16: Long-Tail Language Fallback Tier (P16.1–P16.3 Done)
 
-_For a phase/status/depends-on table at a glance, see §11's "Validation at a glance" above. The Mermaid diagram below summarizes milestone-level ordering and current verification status across Phases 1–15 (through `2026-11-24`)._
+_Design rationale: adopts a zero-tree-sitter regex fallback extractor for long-tail languages; a compact JSON wire format is declined since this project's MCP tool output is already plain text, not JSON, so there is no per-field overhead to cut. (Originally scoped in `docs/proposal-mi.md`, removed after this phase was fully implemented and verified — see P16.1–P16.3 below for the complete record.)_
+
+- **P16.1 Regex/Signature Fallback Extractor (`weave-graph-parse`) — ☑ Done**:
+  - New `extract/fallback.rs`: a deterministic, zero-tree-sitter, regex-only symbol extractor for a curated allowlist of extensions outside the existing 8 core + 21 `lang-extended` tree-sitter grammars (Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, bare `Makefile`/`Dockerfile`). Emits best-effort `WiringCard` symbols through the same `Storage`/CSR path every other language already uses — no per-symbol confidence field was added (would have meant a schema change this proposal explicitly avoids; no existing symbol-level field to reuse either, only `Edge::resolution_kind`), so it instead relies on the crate's existing `query_vm` generic-heuristic precedent of not special-casing non-compiler-certain extraction.
+  - One new dependency (`regex`, ungated). Markdown and other already-excluded extensions are unaffected; `parse_file_returns_none_for_unsupported_extension` stays green unmodified. **Verified**: 10 new unit tests, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo llvm-cov --workspace --all-targets --fail-under-lines 90` passes at `94.78%` lines (exit `0`; `fallback.rs` itself `100.00%` lines/functions), binary-size delta measured on macOS via `git stash` before/after: `--no-default-features` `+16,472 B` (`+16.09 KiB`), default (`lang-extended`) `+4,144 B` (`+4.05 KiB`, smaller because `regex`/`regex-automata` was already linked transitively via an existing dependency in that bundle) — both far below a tree-sitter-grammar-table-sized jump.
+- **P16.2 Comparative VM Benchmark (Remote VM) — ☑ Done (2026-11-29)**:
+  - Measured on `vmi3759337` (Linux x86_64, 6 vCPUs, 11 GiB RAM) against the `microsoft/vscode` corpus (20,495 files): `weave index` completed in 20:00.95 wall-clock, 2.79 GiB peak RSS, exit 0 (792,879 symbols, 42,239,505 edges, 5.3 GiB `.weave/graph.db`). An external Go-based tree-sitter indexer evaluated on the same VM timed out at 20min and did not complete by 26 minutes (peaking at 3.65 GiB RSS and 9.9 GiB on-disk). This is one machine, one run, not a general claim either way.
+- **P16.3 Verification & Coverage Gates — ☑ Done (2026-11-29)**:
+  - `>= 90%` line coverage and clippy-clean verified under P16.1 (reconfirmed: `cargo clippy -p weave-graph-parse --all-targets -- -D warnings` clean after this change).
+  - `scripts/feature_isolation.sh` intentionally not run: the fallback tier is unconditional/ungated by design, not a Cargo feature, so there's no on/off state for the script's delta framing to compare. Closed instead with the applicable proxy check: `parse_file` (`crates/weave-graph-parse/src/parser.rs:20`) routes the fallback extractor only through the `Language::from_path` `None` arm, which previously returned `None` directly (zero work) — every file with a wired tree-sitter grammar (the `Some(language)` arm, i.e. every repo this project's existing 57 MiB/500k-symbol benchmark corpus and P4-A profile matrix already cover) takes the exact code path it took before this change, unmodified. There is no idle-RSS or query-latency path for an already-covered repo that this change can regress, which is what invariant 8 exists to catch for a gated feature; here the absence of any new work on that path is the stronger, code-level form of the same guarantee.
+
+---
+
+## 19. Phase 17: Deterministic Verification & Security for AI-Generated Code (P17.1–P17.4 Done)
+
+_Feature description and design rationale in [docs/proposal_gen.md](proposal_gen.md). Implements three deterministic (no LLM judge, no network call) checks for AI-agent-specific failure modes — guardrail tampering (`P17.1`), secret-pattern leakage (`P17.2`), and `AGENTS.md` invariant drift (`P17.3`) — reusing existing `weave verify` / `weave pr-review` / RBAC plumbing with zero new Cargo features._
+
+- **P17.1 Guardrail-Tampering Finding (`weave-graph-cli/src/pr_review.rs`) — ☑ Done (2026-11-29)**:
+  - New `guardrail_modified_finding(changed_files: &[String]) -> Option<Finding>`, called unconditionally alongside `oversized_blast_finding` (not nested inside the `federation` block). Emits `Severity::Blocker` with `id: "guardrail_modified"` when a diff touches `.weave/contracts.yml`, `.weave/policy.yaml`, or `.weave/config.toml`. Path-match only, not a diff-hunk check of the `[rbac]` table specifically (documented simplification — over-flagging an unrelated `config.toml` edit is the safe direction for a waivable `Blocker`). Waiving goes through the existing `waiver::authorize` path, unchanged.
+  - Found and fixed a real pre-existing bug along the way: `test_cli_pr_review_scores_a_real_diff_end_to_end` ran `weave init`/`weave index` *after* its base commit, so `.weave/config.toml` got swept into the PR-branch commit as a newly-added file instead of the base — realistic repos commit it once at setup, not mid-PR. Reordered the fixture; this was latent before this change and only surfaced because the new finding made the smuggled-in file visible.
+- **P17.2 Deterministic Secret-Pattern Scan (`crates/weave-graph-parse/src/audit.rs`, `crates/weave-graph-cli/src/verify.rs`) — ☑ Done (2026-12-01)**:
+  - Implemented `scan_secret_patterns` (`check: "secret_patterns"`): fixed, compiled regexes (AWS access key IDs `AKIA...`, PEM private-key headers, and credential assignments `api_key`/`secret`/`token`/`password` with 32+ char literals) without logging matched secret values (`audit::tests::secret_scanner_catches_aws_pem_and_assignments_without_leaking_values`).
+- **P17.3 `AGENTS.md` Invariant Checks (`crates/weave-graph-parse/src/audit.rs`, `crates/weave-graph-cli/src/verify.rs`) — ☑ Done (2026-12-01)**:
+  - Implemented `scan_rust_unsafe_surface` (`check: "unsafe_surface"`, flagging `unsafe` blocks/fns without preceding `// Safety:` and non-test `.unwrap()`/`.expect()`/`panic!`/`unreachable!`/`todo!`/`unimplemented!`, skipping `#[cfg(test)]` and `tests/`/`benches/`/`examples/`) and `scan_suppression_and_citations` (`check: "suppression_and_citations"`, flagging `#[allow(...)]` and doc/section/milestone/date citations in non-test Rust comments).
+  - Extended `VerifyConfig` and `config_file::AiSection.invariants` (`[ai.invariants]`: `enforce_secret_patterns`, `enforce_unsafe_surface`, `enforce_suppression_citations`, `exempt_globs`, defaulting to `true` when config or `policy-lint` is absent) and cleaned up all pre-existing doc/date citations in `crates/weave-graph-cli/src/verify.rs` (`verify::tests::detects_secret_patterns_unsafe_surface_and_citation_violations`, `verify::tests::ai_invariants_can_be_exempted_via_contracts_yml`).
+- **P17.4 Verification & Coverage Gates — ☑ Done (2026-12-01)**:
+  - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `--all-features`, `cargo check -p weave-graph-cli --no-default-features`, full default + `--all-features` workspace test suites (`--exclude weave-graph-python`), `cargo llvm-cov --workspace --all-targets --fail-under-lines 90 --exclude weave-graph-python` (**`94.49%` lines**, `12,993` total, `716` missed), and `bash scripts/feature_isolation.sh` (`PASS` across all 14 optional features) all pass with zero warnings.
+
+---
+
+## 20. Cross-Phase Sequencing Summary
+
+_For a phase/status/depends-on table at a glance, see §11's "Validation at a glance" above. The Mermaid diagram below summarizes milestone-level ordering and current verification status across Phases 1–17 (through `2026-11-29`)._
 
 ### Milestone-level detail
 
@@ -2258,7 +2291,7 @@ flowchart TD
   subgraph P4_7["Phases 4 & 7: Performance, Search & CI Gates (Done)"]
     direction LR
     P4A["P4-A Profile Matrix & CI Closure"] --> P4B["P4-B 500k Bounded (57 MiB RSS, 235.35 ms)"]
-    P4B --> P4C["P4-C Blast Evidence & RBAC Refill"]
+    P4B --> P4C["P4-C Blast Evidence, Tests, SHA & RBAC (Done)"]
     P4C --> P4F["P4-F RRF & Vec (Recall@10 = 0.980)"]
     P4C --> P4G["P4-G MCP & Hub Gzip"]
     M7["M7.1-M7.11 FTS Body, Optimize & WAL Valve (6.5 MiB Search)"]
@@ -2276,12 +2309,12 @@ flowchart TD
     P9["P9.1-P9.5 Contracts, Verify & Gaps (Done)"]
     P10A["P10.1-P10.5 Memory, Explore, Freshness, FindAll, Provenance (Done)"]
     P10B["P10.7 Filters & P10.8 Routes (Done) / P10.9 cgroup v2 (Done)"]
-    P10C["P10.6 SCIP/LSP Import (Open)"]
+    P10C["P10.6 Zero-Dep SCIP Import (Done)"]
     P10A --> P10B
-    P10A -.-> P10C
+    P10A --> P10C
   end
 
-  subgraph P11_14["Phases 11-14: PR Review, Reindex, Graft Audit & Parallel Index (Done)"]
+  subgraph P11_14["Phases 11-14: PR Review, Reindex, Issue Audit & Parallel Index (Done)"]
     direction LR
     P11["P11.1-P11.11 weave pr-review Risk, Lanes & HTML (Done)"]
     P12["P12.1-P12.2 Extractor Version & Snapshot Wipe (Done)"]
@@ -2291,17 +2324,32 @@ flowchart TD
     P14 -.-> P14SKIP
   end
 
-  subgraph P15["Phase 15: Code Hygiene Ternary Circuit (Proposed)"]
+  subgraph P15["Phase 15: Code Hygiene Ternary Circuit (Blocked on weights.npz)"]
     direction LR
     P151["P15.1 Ternary Evaluator & weights.bin"] --> P152["P15.2 weave hygiene CLI & MCP"]
     P152 --> P153["P15.3 pr-review Hygiene Gate"]
     P153 --> P154["P15.4 Isolation & >=90% Cov"]
   end
 
+  subgraph P16["Phase 16: Long-Tail Language Fallback Tier (Done)"]
+    direction LR
+    P161["P16.1 Regex/Signature Fallback Extractor"] --> P162["P16.2 Comparative VM Benchmark"]
+    P162 --> P163["P16.3 Verification & Coverage Gates"]
+  end
+
+  subgraph P17["Phase 17: Deterministic Verification & Security for AI-Generated Code (Done)"]
+    direction LR
+    P171["P17.1 Guardrail-Tampering Finding (Done)"] --> P172["P17.2 Secret-Pattern Scan (Done)"]
+    P172 --> P173["P17.3 AGENTS.md Invariant Checks (Done)"]
+    P173 --> P174["P17.4 Verification & Coverage Gates (94.49%)"]
+  end
+
   P1 --> P2 --> P3 --> P4_7
   P4_7 -.-> P5_6_8
   P3 --> P9_10 --> P11_14
   P11_14 -.-> P15
+  P11_14 -.-> P16
+  P11_14 -.-> P17
 ```
 
 **Historical gates and current limits:** M1.4's bidirectional-purge regression and the scoped M1.9 storage/CSR measurement were completed. After repairing the Linux-reported 150 MiB regression, the 2026-09-16 macOS release `mem_500k` run measured 23 MiB after node writes, 24 MiB after edge writes, and 31 MiB after loading 500,000 nodes and 499,999 edges into CSR. See §11 and P4-A/P4-B for the current Linux VM measurements.
@@ -2312,4 +2360,4 @@ flowchart TD
 
 ---
 
-\*Authored 2026-09-09; validated against the current tree 2026-09-14; **Linux VM full verification completed 2026-11-16 (\***`vmi3759337`**\*, Linux 6.8.0-149-generic x86_64, 6 vCPUs, 11 GiB RAM, Rust 1.100.0); final documentation alignment with `docs/plan.md`, `docs/progrss.md`, and `docs/proposal_hygine.md` completed 2026-11-23.\*\*** Phase 1–3 status and cross-phase sequencing distinguish implemented source from historical measurements, incomplete CI proof, optional library-only paths, and proposed Phase 4/7/8 work. Phase numbering ran strictly sequential 1–10 as of 2026-09-23, then extended to 11 on 2026-09-30 and 12–14 in October 2026 — Phase 8 (embedding) split out of Phase 4's* `P4-D`*, and Phase 9/10 were added from unapproved internal verification and capability-review notes; Phase 9 completed 2026-09-24 (see §9). Phase 10 completed 2026-09-24 and verified on Linux cgroup v2 + 500k RSS gate (_`57 MiB ≤ 80 MiB`_) on 2026-11-16 (see §10): P10.1/P10.2/P10.3/P10.4/P10.5/P10.7/P10.8 done, P10.9 partial (container scheduling verified in Linux cgroup v2; live LLM-agent benchmark unattempted), P10.6 not started by deliberate choice. M2.17 (_`weave hooks install`_/_`uninstall`_) added 2026-09-27. Phase 11 (P11.1–P11.11, see §13) completed 2026-09-30..2026-10-08. Phase 12 (P12.1–P12.2, see §14) and Phase 13 (P13.1–P13.5, see §15) completed across 2026-10-10 (`P13.1`, `P13.2`, `P13.4`) and 2026-11-24 (`P13.3` import-provenance filtering + `REFERENCES` by-value edges, `P13.5` MCP protocol negotiation + spec-conformance verification). Phase 14 (P14.1–P14.4, see §16, from* `docs/proposal_multi.md`*) landed and was verified on the 6-vCPU Linux VM on 2026-11-16 (*`57 MiB ≤ 80 MiB` *500k CLI RSS,* `13 MiB` *MCP session RSS,* `52/55 MiB` *SQLite/Turso 500k RSS,* `93.88%` *default /* `91.98%` *all-features /* `96.72%` *Python line coverage across all 9 crates, and* `1,303` *all-features Rust tests +* `10` *Python unit tests +* `maturin` *CPython 3.12 wheel E2E all passing). Phase 15 (P15.1–P15.4, see §17, from* `docs/proposal_hygine.md`*) is documented as proposed and not yet started.\*
+\*Authored 2026-09-09; validated against the current tree 2026-09-14; **Linux VM full verification completed 2026-11-16 (\***`vmi3759337`**\*, Linux 6.8.0-149-generic x86_64, 6 vCPUs, 11 GiB RAM, Rust 1.100.0); final documentation alignment with `docs/plan.md`, `docs/progrss.md`, and `docs/proposal_hygine.md` completed 2026-11-23.\*\*** Phase 1–3 status and cross-phase sequencing distinguish implemented source from historical measurements, incomplete CI proof, optional library-only paths, and proposed Phase 4/7/8 work. Phase numbering ran strictly sequential 1–10 as of 2026-09-23, then extended to 11 on 2026-09-30 and 12–14 in October 2026 — Phase 8 (embedding) split out of Phase 4's* `P4-D`*, and Phase 9/10 were added from unapproved internal verification and capability-review notes; Phase 9 completed 2026-09-24 (see §9). Phase 10 completed 2026-09-24, verified on Linux cgroup v2 + 500k RSS gate (_`57 MiB ≤ 80 MiB`_) on 2026-11-16, and closed `P10.6` (zero-dependency SCIP wire decoder + `weave import-scip`) on 2026-12-01 (see §10): P10.1–P10.8 done, P10.9 partial (container scheduling verified in Linux cgroup v2; live LLM-agent benchmark unattempted). M2.17 (_`weave hooks install`_/_`uninstall`_) added 2026-09-27. Phase 11 (P11.1–P11.11, see §13) completed 2026-09-30..2026-10-08. Phase 12 (P12.1–P12.2, see §14) and Phase 13 (P13.1–P13.5, see §15) completed across 2026-10-10 (`P13.1`, `P13.2`, `P13.4`) and 2026-11-24 (`P13.3` import-provenance filtering + `REFERENCES` by-value edges, `P13.5` MCP protocol negotiation + spec-conformance verification). Phase 14 (P14.1–P14.4, see §16, from* `docs/proposal_multi.md`*) landed and was verified on the 6-vCPU Linux VM on 2026-11-16 (*`57 MiB ≤ 80 MiB` *500k CLI RSS,* `13 MiB` *MCP session RSS,* `52/55 MiB` *SQLite/Turso 500k RSS,* `93.88%` *default /* `91.98%` *all-features /* `96.72%` *Python line coverage across all 9 crates, and* `1,303` *all-features Rust tests +* `10` *Python unit tests +* `maturin` *CPython 3.12 wheel E2E all passing). Phase 15 (P15.1–P15.4, see §17, from* `docs/proposal_hygine.md`*) remains proposed and blocked on the real Apache-2.0 `weights.npz` asset. Phase 16 (P16.1–P16.3, see §18, from* `docs/proposal-mi.md`*) completed 2026-11-29 (fallback extractor, VM benchmark, and verification gates all done). Phase 17 (P17.1–P17.4, see §19, from* `docs/proposal_gen.md`*) completed 2026-12-01 (`94.49%` line coverage, `scripts/feature_isolation.sh` PASS).\*

@@ -1,11 +1,6 @@
-//! HUB-03: mesh-wide policy-lint endpoint (feature `hub-policy-lint`,
-//! sequenced strictly after FED-01 per `docs/proposal-skylos.md` §6.6).
-//! Reuses `weave_graph_core::policy::lint` and the same
-//! scratch-file-then-open-read-only pattern `canvas::from_snapshot_bytes`
-//! already uses for one snapshot's raw bytes. YAML parsing is duplicated
-//! from `weave-graph-cli::policy`/`weave-graph-mcp::policy_lint` rather
-//! than shared — this crate depends on nothing in either (wrong
-//! dependency direction), the same convention those two already follow
+//! Mesh-wide policy-lint endpoint (`hub-policy-lint` feature).
+//! Reuses `weave_graph_core::policy::lint` and `canvas::from_snapshot_bytes`
+//! scratch-file loading; YAML parsing stays local to avoid cyclic deps.
 //! with each other.
 //!
 //! There is no per-repo `.weave/policy.yaml` concept in the hub (repos

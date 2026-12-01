@@ -2872,6 +2872,7 @@ version = "1.0.1"
 dependencies = [
  "criterion 0.8.2",
  "pulldown-cmark",
+ "regex",
  "sha2",
  "thiserror 2.0.20",
  "tree-sitter",

@@ -192,7 +192,7 @@ pub(crate) struct Submodule {
     pub(crate) path: String,
 }
 
-/// Verification-relevant submodule state (`docs/proposal-skylos.md` §3.1).
+/// Verification-relevant submodule state.
 #[cfg(feature = "federation")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SubmoduleState {

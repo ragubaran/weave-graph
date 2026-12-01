@@ -22,10 +22,8 @@ const SYMBOL_BUDGET: usize = 200;
 
 pub(crate) struct BlastReport {
     pub(crate) base: String,
-    /// The ref diffed against `base` — `"HEAD"` for a normal `weave blast`/
-    /// `weave pr-review` run, or another local ref when scoring one lane
-    /// or stack entry on its own.
     pub(crate) head: String,
+    pub(crate) indexed_sha: Option<String>,
     pub(crate) changed_files: Vec<String>,
     /// `(symbol, path, line_start)` of every impacted symbol, sorted.
     pub(crate) impacted: Vec<(String, String, u32)>,
@@ -34,13 +32,12 @@ pub(crate) struct BlastReport {
     /// `(label, file count, impacted symbol count, member files)` for
     /// modules containing at least one impacted symbol.
     pub(crate) modules: Vec<(String, usize, usize, Vec<String>)>,
-    /// Directly-edited symbols (not the transitive `impacted` set) that
-    /// are part of this repo's exported contract surface, per
-    /// `contract::visibility_rule` — the same heuristic `check-contracts`
-    /// hashes by, reused rather than re-derived. Lets a
-    /// reviewer see "this diff touches the public API" without waiting
-    /// for a separate `weave check-contracts` run on the consumer side.
+    /// Directly-edited exported symbols, sorted.
     pub(crate) exported_touched: Vec<(String, String, u32)>,
+    /// Deterministic candidate tests overlapping touched/impacted nodes.
+    pub(crate) candidate_tests: Vec<(String, String, u32)>,
+    pub(crate) dynamic_edges: usize,
+    pub(crate) unresolved_refs: usize,
 }
 
 /// `weave blast`'s waiver inputs, bundled the same way
@@ -241,15 +238,73 @@ pub(crate) fn compute_against(
         })
         .collect();
 
+    let impacted_ids: HashSet<NodeId> = impacted
+        .iter()
+        .filter_map(|idx| csr.id_of_index(idx))
+        .collect();
+    let candidate_tests = collect_candidate_tests(&nodes, &impacted_ids);
+    let touched_or_impacted: HashSet<NodeId> = touched
+        .iter()
+        .map(|n| n.id)
+        .chain(impacted_ids.iter().copied())
+        .collect();
+    let dynamic_edges = edges
+        .iter()
+        .filter(|e| {
+            (touched_or_impacted.contains(&e.source_id)
+                || touched_or_impacted.contains(&e.target_id))
+                && (e.kind == "CALLS_DYNAMIC"
+                    || e.resolution_kind.as_deref() == Some("AMBIGUOUS_HEURISTIC"))
+        })
+        .count();
+    let mut unresolved_refs = 0usize;
+    for path in &changed_files {
+        unresolved_refs += storage.get_unresolved_refs_for_path("local", path)?.len();
+    }
+    let indexed_sha = crate::cache::read_last_indexed_sha(&root.join(".weave"));
+
     Ok(BlastReport {
         base: base.to_string(),
         head: head.to_string(),
+        indexed_sha,
         changed_files,
         impacted: impacted_list,
         folded: false,
         modules: folded_modules,
         exported_touched,
+        candidate_tests,
+        dynamic_edges,
+        unresolved_refs,
     })
+}
+
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+    lower.starts_with("tests/")
+        || lower.contains("/tests/")
+        || file_name.starts_with("test_")
+        || file_name.contains("_test.")
+        || file_name.contains(".test.")
+        || file_name.contains(".spec.")
+}
+
+pub(crate) fn collect_candidate_tests(
+    visible_nodes: &[weave_graph_core::Node],
+    impacted_ids: &HashSet<NodeId>,
+) -> Vec<(String, String, u32)> {
+    let mut tests: Vec<(String, String, u32)> = visible_nodes
+        .iter()
+        .filter(|n| impacted_ids.contains(&n.id))
+        .filter(|n| {
+            let short = contract::short_name(&n.symbol);
+            short.starts_with("test_") || is_test_path(&n.path)
+        })
+        .map(|n| (n.symbol.clone(), n.path.clone(), n.line_start))
+        .collect();
+    tests.sort();
+    tests.dedup();
+    tests
 }
 
 pub(crate) fn render_markdown(report: &BlastReport) -> String {
@@ -258,6 +313,9 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
         "## Weave blast radius: `{}`...`{}`",
         report.base, report.head
     ));
+    if let Some(ref sha) = report.indexed_sha {
+        lines.push(format!("Indexed revision: `{sha}`"));
+    }
     lines.push(format!(
         "{} file(s) changed: {}",
         report.changed_files.len(),
@@ -324,6 +382,21 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
             lines.push(format!("- `{symbol}` (`{path}`:L{line})"));
         }
     }
+    if !report.candidate_tests.is_empty() {
+        lines.push(format!(
+            "\n### Candidate tests ({})",
+            report.candidate_tests.len()
+        ));
+        for (symbol, path, line) in report.candidate_tests.iter().take(25) {
+            lines.push(format!("- `{symbol}` (`{path}`:L{line})"));
+        }
+    }
+    if report.dynamic_edges > 0 || report.unresolved_refs > 0 {
+        lines.push(format!(
+            "\n_Uncertainty: {} dynamic/heuristic edge(s), {} unresolved reference(s) in changed files._",
+            report.dynamic_edges, report.unresolved_refs
+        ));
+    }
     lines.push(String::new());
     lines.push(
         "_File-level precision: every symbol in a changed file counts as touched \
@@ -340,6 +413,7 @@ pub(crate) fn report_to_json(report: &BlastReport) -> serde_json::Value {
     serde_json::json!({
         "base": report.base,
         "head": report.head,
+        "indexed_sha": report.indexed_sha,
         "changed_files": report.changed_files,
         "impacted_symbols": report.impacted.iter()
             .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))
@@ -354,6 +428,11 @@ pub(crate) fn report_to_json(report: &BlastReport) -> serde_json::Value {
         "exported_touched": report.exported_touched.iter()
             .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))
             .collect::<Vec<_>>(),
+        "candidate_tests": report.candidate_tests.iter()
+            .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))
+            .collect::<Vec<_>>(),
+        "dynamic_edges": report.dynamic_edges,
+        "unresolved_refs": report.unresolved_refs,
     })
 }
 

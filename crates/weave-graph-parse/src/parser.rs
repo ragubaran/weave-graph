@@ -16,10 +16,16 @@ pub enum ParseError {
 }
 
 /// One-shot parse for files with no prior state (initial bulk index).
-/// Returns `None` if `path`'s extension isn't a supported language.
+/// Falls back to P16.1's regex-only extractor for a curated set of
+/// languages with no tree-sitter grammar wired; returns `None` only when
+/// neither path applies.
 pub fn parse_file(path: &Path, source: &str) -> Option<Result<ParsedFile, ParseError>> {
-    let language = Language::from_path(path)?;
-    Some(SourceParser::new(language).and_then(|mut p| p.parse(&path.to_string_lossy(), source)))
+    match Language::from_path(path) {
+        Some(language) => Some(
+            SourceParser::new(language).and_then(|mut p| p.parse(&path.to_string_lossy(), source)),
+        ),
+        None => extract::extract_fallback(path, source).map(Ok),
+    }
 }
 
 /// Wraps a `tree_sitter::Parser` and its last-parsed tree so an edited

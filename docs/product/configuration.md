@@ -127,7 +127,7 @@ WEAVE_INDEX_THREADS=1 weave index
 
 This is a benchmarking/debugging knob, not a `.weave/config.toml` key — there is no `[index] threads` setting. Most users never need it; the default already scales with the machine.
 
-**Indexing performance (2026-10-15 measurement, 500,000 symbols / 5,000 files, one 8-core machine):** `weave index`'s wall clock dropped from 24–27s to ~8s (roughly 3× faster) and peak memory from 162 MiB to 110 MiB, after moving the parser's CPU work into the thread pool, overlapping parsing with writing, scaling the parse-batch size with the detected core count, and speeding up the once-per-rebuild SQLite write path. See `docs/proposal_multi.md` for the full before/after numbers — these are specific to that test machine and corpus shape, not a guaranteed multiplier on every setup.
+**Indexing performance (2026-10-15 measurement, 500,000 symbols / 5,000 files, one 8-core machine):** `weave index`'s wall clock dropped from 24–27s to ~8s (roughly 3× faster) and peak memory from 162 MiB to 110 MiB, after moving the parser's CPU work into the thread pool, overlapping parsing with writing, scaling the parse-batch size with the detected core count, and speeding up the once-per-rebuild SQLite write path. See `impl.md` §16 (Phase 14) for the full before/after numbers — these are specific to that test machine and corpus shape, not a guaranteed multiplier on every setup.
 
 ---
 

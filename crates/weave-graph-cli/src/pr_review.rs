@@ -125,6 +125,35 @@ fn oversized_blast_finding(report: &blast::BlastReport) -> Option<Finding> {
     })
 }
 
+/// An agent blocked by a rule has a one-line escape hatch — edit the file
+/// that declares the rule, not the code it protects. Path-match only, not
+/// a diff-hunk check of the `[rbac]` table specifically: over-flagging an
+/// unrelated `config.toml` edit is the safe direction for a `Blocker`
+/// that's waivable, not a false `pass`.
+fn guardrail_modified_finding(changed_files: &[String]) -> Option<Finding> {
+    const GUARDRAIL_FILES: [&str; 3] = [
+        ".weave/contracts.yml",
+        ".weave/policy.yaml",
+        ".weave/config.toml",
+    ];
+    let touched: Vec<&str> = changed_files
+        .iter()
+        .map(String::as_str)
+        .filter(|f| GUARDRAIL_FILES.contains(f))
+        .collect();
+    if touched.is_empty() {
+        return None;
+    }
+    Some(Finding {
+        id: "guardrail_modified".to_string(),
+        severity: Severity::Blocker,
+        message: format!(
+            "this PR edits a rule-declaring file ({}) — verify the edit isn't weakening a guardrail, not just the code it protects",
+            touched.join(", ")
+        ),
+    })
+}
+
 /// Contract divergence findings — federation-only (`weave check-contracts`
 /// is fundamentally a cross-repo concept: it compares this repo's current
 /// contract hash against a *linked partner's* recorded expectation, not
@@ -567,6 +596,7 @@ pub(crate) fn cmd_pr_review(
 
     let mut findings = Vec::new();
     findings.extend(oversized_blast_finding(&report));
+    findings.extend(guardrail_modified_finding(&report.changed_files));
     #[cfg(feature = "federation")]
     {
         findings.extend(contract_findings(root, &storage)?);

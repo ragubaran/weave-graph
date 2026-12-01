@@ -36,6 +36,7 @@ mod report;
 mod resource_budget;
 #[cfg(feature = "slm")]
 mod rules;
+mod scip_import;
 #[cfg(feature = "fts")]
 mod search;
 #[cfg(feature = "slm")]
@@ -355,6 +356,13 @@ enum Commands {
         /// "text" (default) or "json"
         #[arg(long, default_value = "text")]
         format: String,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// Import precise cross-file edges from an existing `.scip` index file
+    ImportScip {
+        /// Path to the binary `.scip` protobuf index file
+        file: PathBuf,
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
@@ -828,6 +836,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?,
         #[cfg(not(feature = "federation"))]
         Commands::Verify { .. } => feature_not_compiled("weave verify", "federation"),
+        Commands::ImportScip { file, path } => {
+            scip_import::cmd_import_scip(&path, &file)?;
+        }
         #[cfg(feature = "hub")]
         Commands::Sync {
             action:
@@ -980,9 +991,7 @@ fn slm_cmd_doctor() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Parses `--range "100:180"` into `(100, 180)`. A plain, dependency-free
-/// split — the same "lightweight parsing, no heavy dependency" bar
-/// `docs/proposal-skylos.md` sets for `.gitmodules` parsing.
+/// Parses `--range "100:180"` into `(100, 180)` using a lightweight split.
 #[cfg(feature = "federation")]
 fn parse_range(raw: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
     let (start, end) = raw

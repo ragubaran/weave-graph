@@ -14,12 +14,8 @@ pub struct VerifyResult {
     pub text: String,
 }
 
-/// `weave_verify`: the phantom-symbols slice of `weave verify`
-/// (`docs/proposal-skylos.md` §3.2/§3.5) — every unresolved reference
-/// recorded for `file`. Storage-only, so it stays fast enough for an
-/// editing agent's pre-submit check; the CLI's submodule-boundary and
-/// stale-submodule-reference checks need local `git` subprocess access
-/// this handler doesn't have, so they aren't offered over MCP here.
+/// `weave_verify`: storage-only phantom-symbols slice of `weave verify`
+/// listing unresolved references recorded for `file`.
 pub fn weave_verify(
     storage: &dyn Storage,
     args: VerifyArgs,

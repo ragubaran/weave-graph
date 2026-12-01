@@ -25,7 +25,7 @@ and semantic-quality targets remain subject to the gates in the internal audit.
 | [`slm`](#slm) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features slm` | Natural-language terminal query router (`weave ask`), model management, ADR review — see [`docs/slm_status.md`](../slm_status.md) |
 | `http-compression` | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features http-compression` | MCP HTTP transport gzip negotiation |
 | [`github-auth`](#github-token-identity) | Structurally Custom-only (hard dependency on `rbac`) | **Optional** even on `weave-custom` — not in its prebuilt binary | `--features github-auth` (pulls in `rbac` via Cargo feature unification) | GitHub API identity lookup from `WEAVE_GITHUB_TOKEN` |
-| [`pr-review`](#pr-review) | Custom only | **Default** in `weave-custom` | `--features pr-review` | Consolidated, risk-scored PR review artifact (`weave pr-review`) with severity/waive/fail-on — approved and fully built; see [`docs/proposal-pr.md`](../proposal-pr.md) |
+| [`pr-review`](#pr-review) | Custom only | **Default** in `weave-custom` | `--features pr-review` | Consolidated, risk-scored PR review artifact (`weave pr-review`) with severity/waive/fail-on — approved and fully built; see `impl.md` §13 Phase 11 |
 | [`python`](#python) | Separate artifact | N/A — its own build | `--features python` | PyO3 Python bindings wheel (`weave-graph-python`) for offline graph analytics |
 | [`turso`](#turso) | Not a `weave-graph-cli` feature at all | N/A | Library crate only, no `--features` flag exists for it | Embedded libSQL `Storage` implementation; not available through `weave` commands |
 | [`framework-routes`](#framework-routes) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features framework-routes` | Route/handler detection across Flask, Spring Boot, Axum, and Gin (`weave index`) — a scoped pilot, not a general framework-adapter product surface |
@@ -162,8 +162,7 @@ blast`'s existing JSON shape — a documented, stable contract for an
 external LLM reviewer or a CI annotation step to consume. Verified
 feature-isolated (`scripts/feature_isolation.sh pr-review`).
 
-**Approved and fully built** (`docs/proposal-pr.md`, `docs/proposal_pr_but.md`,
-`impl.md` §13 Phase 11): all eleven milestones (P11.1–P11.11) are real and
+**Approved and fully built** (`impl.md` §13 Phase 11): all eleven milestones (P11.1–P11.11) are real and
 tested, including stacked-branch (`--stack-base`) and multi-lane (`--lane`)
 scoring, a static-HTML output (`--format html`, no server/network), an
 opt-in remote-staleness check (`--check-remote`, one scoped `git fetch`),

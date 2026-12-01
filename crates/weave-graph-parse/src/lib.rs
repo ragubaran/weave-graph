@@ -2,6 +2,7 @@
 //! Tree-sitter AST extraction, wiring-card generation, and language
 //! adapters. Depends only on `weave-graph-core`.
 
+pub mod audit;
 pub mod contract;
 mod extract;
 mod language;
@@ -11,6 +12,7 @@ mod model;
 pub mod moniker;
 mod parser;
 mod resolve;
+pub mod scip;
 
 pub use language::Language;
 pub use model::{

@@ -246,9 +246,8 @@ pub fn orphan_files(nodes: &[Node], edges: &[Edge]) -> Vec<String> {
 /// POL-02: an opt-in, advisory-only rule — high embedding similarity
 /// between two files that declare no relationship to each other. Never
 /// evaluated by [`lint`]/[`lint_scoped`] (which block CI); only
-/// `weave policy drift` surfaces these, per the same reasoning
-/// `docs/proposal-skylos.md` §6.4 gives for keeping it out of the
-/// hard-fail path until a false-positive-rate evaluation exists.
+/// `weave policy drift` surfaces these until a false-positive-rate
+/// evaluation exists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SemanticCouplingRule {
     /// Path prefix both sides of a flagged pair must fall under.

@@ -11,6 +11,7 @@ mod dart;
 mod ecma;
 #[cfg(feature = "lang-extended")]
 mod elixir;
+mod fallback;
 mod go;
 #[cfg(feature = "lang-extended")]
 mod html;
@@ -41,10 +42,18 @@ mod util;
 #[cfg(feature = "lang-extended")]
 mod zig;
 
+use std::path::Path;
+
 use tree_sitter::Node;
 
 use crate::language::Language;
 use crate::model::ParsedFile;
+
+/// P16.1's long-tail fallback tier — `None` when `path` isn't on its
+/// curated allowlist, `Some` (possibly with zero symbols) otherwise.
+pub(crate) fn extract_fallback(path: &Path, source: &str) -> Option<ParsedFile> {
+    fallback::extract(path, source)
+}
 
 pub(crate) fn extract(language: Language, root: Node, source: &[u8], path: &str) -> ParsedFile {
     match language {

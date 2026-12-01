@@ -773,3 +773,63 @@ fn json_report_round_trips_through_serde_json() {
             .is_empty()
     );
 }
+
+#[test]
+fn detects_secret_patterns_unsafe_surface_and_citation_violations() {
+    let dir = init_repo();
+    let aws = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+    let src = format!(
+        "#[allow(dead_code)]\n\
+         // See docs/plan.md 2026-10-10\n\
+         pub fn leaky() -> &'static str {{\n\
+             let _k = \"{aws}\";\n\
+             let x: Option<i32> = None;\n\
+             let _ = x.unwrap();\n\
+             \"ok\"\n\
+         }}\n"
+    );
+    let f = write_source(dir.path(), "src_bad", &src);
+    index(dir.path(), &[f]);
+
+    let report = cmd_verify(dir.path(), None, None, false).unwrap();
+    assert_eq!(report.status, VerifyStatus::Fail);
+    assert!(
+        report.findings.iter().any(|f| f.check == "secret_patterns"),
+        "{:?}",
+        report.findings
+    );
+    assert!(
+        report.findings.iter().any(|f| f.check == "unsafe_surface"),
+        "{:?}",
+        report.findings
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.check == "suppression_and_citations"),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[cfg(feature = "policy-lint")]
+#[test]
+fn ai_invariants_can_be_exempted_via_contracts_yml() {
+    let dir = init_repo();
+    fs::create_dir_all(dir.path().join(".weave")).unwrap();
+    fs::write(
+        dir.path().join(".weave/contracts.yml"),
+        "ai:\n  phantom_symbols:\n    reject_unresolved: false\n  invariants:\n    enforce_secret_patterns: false\n    enforce_unsafe_surface: false\n    enforce_suppression_citations: false\n",
+    )
+    .unwrap();
+    let f = write_source(
+        dir.path(),
+        "exempted",
+        "#[allow(dead_code)]\npub fn f() { let _ = Some(1).unwrap(); }\n",
+    );
+    index(dir.path(), &[f]);
+
+    let report = cmd_verify(dir.path(), None, None, false).unwrap();
+    assert_eq!(report.status, VerifyStatus::Pass, "{:?}", report.findings);
+}

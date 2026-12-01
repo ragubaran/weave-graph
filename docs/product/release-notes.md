@@ -12,9 +12,9 @@
 - The one-time full-rebuild write path (`weave index` with no prior index, or after a large change set) is faster: relaxed, explicitly-synced durability settings on the disposable rebuild file, and its secondary lookup indexes are built once after loading data instead of maintained row-by-row during it.
 - Indexing's internal string-deduplication table and `ProjectIndex` short-name lookup were rewritten to use contiguous arena storage (`StringInterner` + inline `first_candidate: Vec<u32>`). On the 6-vCPU Linux VM (`500,000` symbols / `5,000` files), full CLI indexing dropped from `28.55s` to **`14.21s` (`2.01×`)** and peak RSS dropped to **`57 MiB`** (`<= 80 MiB`, closing `PERF-G16`).
 
-### Graft Issue-Tracker Audit Fixes (TSX Parsing, `weave query` Path Exclusion, Import Provenance, `REFERENCES` Edges & MCP Protocol Negotiation)
+### TSX Parsing, `weave query` Path Exclusion, Import Provenance, `REFERENCES` Edges & MCP Protocol Negotiation
 
-Fixes verified against `weave-graph`'s codebase from auditing another tree-sitter-based tool's issue tracker (see `docs/recom_new_fea.md`):
+Correctness and protocol fixes verified against `weave-graph`'s own codebase:
 
 - **`.tsx` files now use the TSX grammar, not plain TypeScript's.** Previously `.tsx` was parsed with `LANGUAGE_TYPESCRIPT`, which cannot parse JSX syntax — any function whose body contained JSX became an unrecoverable parse error and silently vanished from the symbol table entirely, not just missing an edge. New `Language::Tsx` variant routes `.tsx` to `LANGUAGE_TSX` (same `tree-sitter-typescript` dependency, no new crate), sharing the existing TypeScript/JavaScript extractor. JSX component-usage reference edges (`<Foo />` → `Foo`) still aren't extracted — this fix closes the data-loss bug, not the separate, narrower missing-edge gap.
 - **`weave query`'s `path:` filter now supports exclusion**: `path:!<prefix>` drops nodes whose path starts with `<prefix>`, composable with a positive `path:` in the same call (`impact(foo) path:src path:!tests`). Previously there was no way to exclude anything from any search/query surface in `weave-graph`.
@@ -45,7 +45,7 @@ Developer experience improvements to streamline onboarding with AI coding assist
 
 - **Auto-Registration of MCP Server (`.mcp.json`)**:
   - `weave init` automatically provisions `.mcp.json` at the project root with the `weave` server configuration (`{"command": "weave", "args": ["serve", "--mcp"]}`).
-  - **Non-Destructive Merging**: If `.mcp.json` already exists (e.g. configuring `graft`, `filesystem`, or custom MCP tools), `weave init` parses the existing JSON and safely merges `weave` into `mcpServers` without altering any existing servers or options.
+  - **Non-Destructive Merging**: If `.mcp.json` already exists (e.g. configuring `filesystem` or custom MCP tools), `weave init` parses the existing JSON and safely merges `weave` into `mcpServers` without altering any existing servers or options.
   - **Universal AI Agent Support**: Compatible out of the box with Claude Code, Cursor, Windsurf, Google Antigravity, Gemini Code Assist, GitHub Copilot, Codex, OpenCode, Hermes Agent, and Kiro.
 - **Smart Ignore File Resolution (`.gitignore` & `.ignore`)**:
   - Automatically configures `.gitignore` with `.weave/*` and `!.weave/config.toml` so all derived SQLite graphs (`.weave/graph.db`), advisory lock files, and rebuild staging directories (`.weave/graph.db.rebuild`) are ignored while `.weave/config.toml` remains trackable and committable in version control.
