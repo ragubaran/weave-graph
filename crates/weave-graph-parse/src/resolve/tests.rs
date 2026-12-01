@@ -381,6 +381,66 @@ fn a_structural_edge_with_multiple_candidates_is_tagged_ambiguous_heuristic() {
 }
 
 #[test]
+fn dynamic_call_fan_out_past_the_cap_is_unresolved_not_an_edge_per_candidate() {
+    let mut index = ProjectIndex::new();
+    let impls: Vec<ParsedFile> = (0..(MAX_HEURISTIC_CANDIDATES + 4))
+        .map(|i| {
+            parse(
+                Language::Rust,
+                &format!("s{i}.rs"),
+                &format!("struct S{i};\nimpl S{i} {{ fn shared(&self) {{}} }}\n"),
+            )
+        })
+        .collect();
+    for f in &impls {
+        index.add_file(f);
+    }
+    let caller = parse(
+        Language::Rust,
+        "caller.rs",
+        "struct C; impl C { fn run(&self, x: &S0) { x.shared(); } }\n",
+    );
+    index.add_file(&caller);
+
+    let (edges, unresolved) = index.resolve_ids(&caller);
+    assert!(
+        edges.is_empty(),
+        "a short name past MAX_HEURISTIC_CANDIDATES must emit zero edges, not one per candidate"
+    );
+    assert_eq!(unresolved, vec!["shared".to_string()]);
+}
+
+#[test]
+fn structural_edge_fan_out_past_the_cap_is_unresolved_not_an_edge_per_candidate() {
+    let mut index = ProjectIndex::new();
+    let bases: Vec<ParsedFile> = (0..(MAX_HEURISTIC_CANDIDATES + 4))
+        .map(|i| {
+            parse(
+                Language::Python,
+                &format!("b{i}.py"),
+                "class Base:\n    pass\n",
+            )
+        })
+        .collect();
+    for f in &bases {
+        index.add_file(f);
+    }
+    let child = parse(
+        Language::Python,
+        "child.py",
+        "class Child(Base):\n    pass\n",
+    );
+    index.add_file(&child);
+
+    let (edges, unresolved) = index.resolve_ids(&child);
+    assert!(
+        edges.is_empty(),
+        "a target name past MAX_HEURISTIC_CANDIDATES must emit zero edges, not one per candidate"
+    );
+    assert_eq!(unresolved, vec!["Base".to_string()]);
+}
+
+#[test]
 fn external_package_import_call_does_not_resolve_to_unrelated_local_function() {
     // External package imports record their module specifier so a call
     // through an imported name is not matched to an unrelated local symbol.

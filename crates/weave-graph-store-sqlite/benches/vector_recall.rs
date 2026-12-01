@@ -131,7 +131,15 @@ fn run_scale_and_retriever_sweep() {
         .collect();
     let ids = storage.insert_fresh_nodes(&nodes).unwrap();
     for (idx, &id) in ids.iter().enumerate() {
-        storage.upsert_fts_text(id, &chunk_text(idx), "").unwrap();
+        storage
+            .upsert_fts_text(
+                id,
+                &nodes[idx].symbol,
+                &nodes[idx].signature,
+                &chunk_text(idx),
+                "",
+            )
+            .unwrap();
     }
     storage.commit_bulk_write().unwrap();
     storage

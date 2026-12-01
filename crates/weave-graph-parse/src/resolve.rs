@@ -204,6 +204,12 @@ impl StringInterner {
 /// Sentinel bit marking an overflow index in `ProjectIndex::first_candidate`.
 const OVERFLOW_BIT: u32 = 1 << 31;
 
+/// A short name with more same-named candidates than this is left
+/// unresolved rather than fanned out to every candidate — ubiquitous
+/// short names (`toString`, `get`, `String`) otherwise multiply edge
+/// count by candidate count, observed exploding past 40-90M edges.
+const MAX_HEURISTIC_CANDIDATES: usize = 16;
+
 /// Project-wide symbol table used to turn raw per-file references into edges.
 /// Uses uint32 string interning and inline single-candidate storage to stay
 /// within the 80MB resource envelope.
@@ -304,6 +310,9 @@ impl ProjectIndex {
                 )];
             }
         }
+        if candidates.len() > MAX_HEURISTIC_CANDIDATES {
+            return Vec::new();
+        }
         candidates
             .iter()
             .map(|&m_id| {
@@ -373,6 +382,11 @@ impl ProjectIndex {
             let candidates = self.candidates(&structural.target_name);
             if candidates.is_empty() {
                 unresolved.push(structural.target_name.clone());
+                continue;
+            }
+            if candidates.len() > MAX_HEURISTIC_CANDIDATES {
+                unresolved.push(structural.target_name.clone());
+                continue;
             }
             // Every one of several same-named candidates is an inherent
             // ambiguity (the reference alone can't disambiguate further),

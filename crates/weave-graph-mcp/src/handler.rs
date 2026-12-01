@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 #[cfg(feature = "policy-lint")]
@@ -78,7 +78,11 @@ fn as_tool_result(text: String) -> CallToolResult {
 /// file-backed database, live-reloads on external reindexes.
 pub struct McpHandler {
     storage: RefCell<weave_graph_store_sqlite::SqliteStorage>,
-    csr: RefCell<CsrGraph>,
+    /// Built lazily on first use by a tool that actually needs multi-hop
+    /// traversal — `None` until then, and reset to `None` (not eagerly
+    /// rebuilt) on every reload so a session that never calls a CSR tool
+    /// never pays for one.
+    csr: RefCell<Option<CsrGraph>>,
     weave_dir: Option<std::path::PathBuf>,
     /// `Some` = file-backed (reload enabled); `None` = in-memory (never reloads).
     db_path: Option<std::path::PathBuf>,
@@ -102,10 +106,9 @@ impl McpHandler {
     /// Creates a handler wrapping a Storage backend, loading CSR adjacency.
     /// In-memory backends have no reload path (nothing to re-stat).
     pub fn new(storage: weave_graph_store_sqlite::SqliteStorage) -> Result<Self, StorageError> {
-        let csr = CsrGraph::load(&storage)?;
         Ok(Self {
             storage: RefCell::new(storage),
-            csr: RefCell::new(csr),
+            csr: RefCell::new(None),
             weave_dir: None,
             db_path: None,
             read_only: false,
@@ -139,13 +142,12 @@ impl McpHandler {
         } else {
             weave_graph_store_sqlite::SqliteStorage::open(db_path)?
         };
-        let csr = CsrGraph::load(&storage)?;
         let last_mtime = std::fs::metadata(db_path)
             .ok()
             .and_then(|m| m.modified().ok());
         Ok(Self {
             storage: RefCell::new(storage),
-            csr: RefCell::new(csr),
+            csr: RefCell::new(None),
             weave_dir: None,
             db_path: Some(db_path.to_path_buf()),
             read_only,
@@ -236,18 +238,32 @@ impl McpHandler {
             weave_graph_store_sqlite::SqliteStorage::open(db_path)
         };
         match reopened {
-            Ok(new_storage) => match CsrGraph::load(&new_storage) {
-                Ok(csr) => {
-                    *self.storage.borrow_mut() = new_storage;
-                    *self.csr.borrow_mut() = csr;
-                    *self.last_mtime.borrow_mut() = std::fs::metadata(db_path)
-                        .ok()
-                        .and_then(|m| m.modified().ok());
-                }
-                Err(e) => eprintln!("mcp: reload skipped (CSR rebuild failed): {e}"),
-            },
+            Ok(new_storage) => {
+                *self.storage.borrow_mut() = new_storage;
+                // Invalidate rather than rebuild here: a session that never
+                // calls a CSR tool must never pay for one, even across reloads.
+                *self.csr.borrow_mut() = None;
+                *self.last_mtime.borrow_mut() = std::fs::metadata(db_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+            }
             Err(e) => eprintln!("mcp: reload skipped (reopen failed): {e}"),
         }
+    }
+
+    /// Lazily builds and caches the CSR adjacency structure on first use.
+    /// Only `repo_map`/`explore`/`trace_calls`/`impact_radius` (multi-hop
+    /// traversal) call this — 1-hop tools (`file_api`, `find_all`) never do.
+    fn csr(&self) -> Result<Ref<'_, CsrGraph>, StorageError> {
+        if self.csr.borrow().is_none() {
+            let built = CsrGraph::load(&*self.storage.borrow())?;
+            *self.csr.borrow_mut() = Some(built);
+        }
+        // `filter_map` over `unwrap`/`expect`: the `None` arm is logically
+        // unreachable (just populated above) but stays a typed `Result`
+        // rather than a panic path, per this crate's no-panics rule.
+        Ref::filter_map(self.csr.borrow(), |c| c.as_ref())
+            .map_err(|_| StorageError::Backend("csr: lazy build invariant violated".to_string()))
     }
 
     /// Handles a raw JSON-RPC string message and returns a response if required.
@@ -735,9 +751,13 @@ impl McpHandler {
             masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
         #[cfg(not(feature = "rbac"))]
         let mask: Option<&dyn Fn(&Node) -> Node> = None;
+        let csr = match self.csr() {
+            Ok(csr) => csr,
+            Err(e) => return CallToolResult::err(format!("error: {e}")),
+        };
         let res = weave_repo_map(
             &*self.storage.borrow(),
-            &self.csr.borrow(),
+            &csr,
             RepoMapArgs {
                 max_files,
                 module,
@@ -771,9 +791,13 @@ impl McpHandler {
             masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
         #[cfg(not(feature = "rbac"))]
         let mask: Option<&dyn Fn(&Node) -> Node> = None;
+        let csr = match self.csr() {
+            Ok(csr) => csr,
+            Err(e) => return CallToolResult::err(format!("error: {e}")),
+        };
         let res = weave_explore(
             &*self.storage.borrow(),
-            &self.csr.borrow(),
+            &csr,
             repo_root,
             ExploreArgs { symbol, max_tokens },
             mask,
@@ -887,9 +911,13 @@ impl McpHandler {
             masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
         #[cfg(not(feature = "rbac"))]
         let mask: Option<&dyn Fn(&Node) -> Node> = None;
+        let csr = match self.csr() {
+            Ok(csr) => csr,
+            Err(e) => return CallToolResult::err(format!("error: {e}")),
+        };
         let res = weave_trace_calls(
             &*self.storage.borrow(),
-            &self.csr.borrow(),
+            &csr,
             TraceCallsArgs {
                 symbol,
                 depth,
@@ -921,9 +949,13 @@ impl McpHandler {
             masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
         #[cfg(not(feature = "rbac"))]
         let mask: Option<&dyn Fn(&Node) -> Node> = None;
+        let csr = match self.csr() {
+            Ok(csr) => csr,
+            Err(e) => return CallToolResult::err(format!("error: {e}")),
+        };
         let res = weave_impact_radius(
             &*self.storage.borrow(),
-            &self.csr.borrow(),
+            &csr,
             ImpactRadiusArgs { symbol, max_tokens },
             mask,
         );

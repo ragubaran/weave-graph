@@ -1064,6 +1064,35 @@ fn token_normalization_skips_when_no_params() {
     assert_eq!(res.error.unwrap().code, -32602);
 }
 
+/// The CSR optimization roadmap's lazy-load fix (§7.3): 1-hop tools must
+/// never pay for it, and multi-hop tools build it exactly once, on demand.
+#[test]
+fn csr_is_only_built_lazily_by_a_tool_that_actually_needs_it() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    assert!(handler.csr.borrow().is_none());
+
+    let file_api_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"weave_file_api","arguments":{"paths":["src/lib.rs"]}}}"#;
+    handler.handle_message(file_api_req);
+    assert!(
+        handler.csr.borrow().is_none(),
+        "weave_file_api is a 1-hop tool, it must never build the CSR"
+    );
+
+    let verify_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"weave_verify","arguments":{"file":"src/lib.rs"}}}"#;
+    handler.handle_message(verify_req);
+    assert!(
+        handler.csr.borrow().is_none(),
+        "weave_verify never does multi-hop traversal, it must never build the CSR"
+    );
+
+    let repo_map_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"weave_repo_map","arguments":{}}}"#;
+    handler.handle_message(repo_map_req);
+    assert!(
+        handler.csr.borrow().is_some(),
+        "weave_repo_map does multi-hop traversal, it must lazily build the CSR on first use"
+    );
+}
+
 #[cfg(test)]
 mod more_tests {
     use crate::handler::McpHandler;

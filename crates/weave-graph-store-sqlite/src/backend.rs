@@ -582,10 +582,19 @@ impl SqliteStorage {
     pub fn upsert_fts_text(
         &self,
         id: NodeId,
+        symbol: &str,
+        signature: &str,
         body: &str,
         doc_comment: &str,
     ) -> Result<(), StorageError> {
-        crate::fts::upsert_text(&self.conn, i64::from(id), body, doc_comment)
+        crate::fts::upsert_text(
+            &self.conn,
+            i64::from(id),
+            symbol,
+            signature,
+            body,
+            doc_comment,
+        )
     }
 
     pub fn search_symbol_nodes(
