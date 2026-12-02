@@ -499,6 +499,11 @@ fn vector_spans_borrow_from_one_source_buffer() {
 #[test]
 fn incremental_reindex_removes_vectors_for_replaced_nodes() {
     let fx = Fixture::new();
+    fs::write(
+        fx.weave_dir.join("config.toml"),
+        "[vector]\nallow_mock = true\n",
+    )
+    .unwrap();
     fx.write("a.rs", "pub fn old_auth_handler() {}\n");
     fx.write("b.rs", "pub fn stable_helper() {}\n");
     let files = fx.discovered_files(&["a.rs", "b.rs"]);
@@ -528,6 +533,25 @@ fn incremental_reindex_removes_vectors_for_replaced_nodes() {
         .search_vector(&embedder, "old auth handler", 10, 4, None)
         .unwrap();
     assert!(!hits.contains(&old_id));
+}
+
+#[cfg(feature = "vector")]
+#[test]
+fn full_reindex_skips_vec_chunks_without_the_vector_allow_mock_opt_in() {
+    let fx = Fixture::new();
+    fx.write("a.rs", "pub fn old_auth_handler() {}\n");
+    let files = fx.discovered_files(&["a.rs"]);
+    full_reindex(fx.root(), &fx.weave_dir, &fx.active_db, &files).unwrap();
+
+    let storage = fx.storage();
+    let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
+    let hits = storage
+        .search_vector(&embedder, "old auth handler", 10, 4, None)
+        .unwrap();
+    assert!(
+        hits.is_empty(),
+        "no EmbeddingProvider is configured, so vec_chunks must stay unpopulated by default"
+    );
 }
 
 #[cfg(feature = "fts")]

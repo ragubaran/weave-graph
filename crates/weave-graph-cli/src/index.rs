@@ -584,9 +584,16 @@ fn stream_vector_chunks(
     })
 }
 
+/// Item 4 of the §7 roadmap verification pass: no real `EmbeddingProvider`
+/// ships yet, so without this opt-in, `vec_chunks` population is skipped —
+/// avoiding real indexing cost (RSS, wall-clock, disk) for placeholder FNV
+/// hashes nothing queries by default. See `config::read_vector_allow_mock`.
 #[cfg(feature = "vector")]
 fn rebuild_vector_index(root: &Path, storage: &SqliteStorage) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
+    if !crate::config::read_vector_allow_mock(&config_path) {
+        return Ok(());
+    }
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
     let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
     storage.rebuild_vector_index_streaming(&embedder, |insert| {
@@ -603,6 +610,9 @@ fn update_vector_index(
     paths: &[String],
 ) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
+    if !crate::config::read_vector_allow_mock(&config_path) {
+        return Ok(());
+    }
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
     let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
     storage.upsert_vector_index_streaming(&embedder, |insert| {

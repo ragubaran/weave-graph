@@ -15,6 +15,13 @@ fn init_repo() -> tempfile::TempDir {
         "pub fn checkJwtTtl() {}\npub fn unrelatedHelper() {}\n",
     )
     .unwrap();
+    // Opt into item 4's vec_chunks gate (`config::read_vector_allow_mock`)
+    // so the `semantic` submodule below still exercises real vector rows.
+    fs::write(
+        weave_dir.join("config.toml"),
+        "[vector]\nallow_mock = true\n",
+    )
+    .unwrap();
     crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[source]).unwrap();
     dir
 }
@@ -169,6 +176,11 @@ mod semantic {
              pub fn render_page_layout(page: &str) -> String { page.to_string() }\n",
         )
         .unwrap();
+        std::fs::write(
+            weave_dir.join("config.toml"),
+            "[vector]\nallow_mock = true\n",
+        )
+        .unwrap();
         crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[source]).unwrap();
         dir
     }
@@ -230,6 +242,11 @@ mod semantic {
             &source,
             "fn check_jwt_expiry(token: &str) -> bool { true }\n\
              pub fn render_page_layout(page: &str) -> String { page.to_string() }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            weave_dir.join("config.toml"),
+            "[vector]\nallow_mock = true\n",
         )
         .unwrap();
         crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[source]).unwrap();

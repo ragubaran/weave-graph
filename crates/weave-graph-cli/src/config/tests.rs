@@ -363,3 +363,17 @@ fn read_vector_exclude_parses_and_handles_malformed_toml() {
     fs::write(&path, "[vector]\nexclude = [\"vendor/**\"]\n").unwrap();
     assert_eq!(read_vector_exclude(&path), vec!["vendor/**".to_string()]);
 }
+
+#[cfg(feature = "vector")]
+#[test]
+fn read_vector_allow_mock_defaults_to_false_and_reads_the_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    assert!(!read_vector_allow_mock(&dir.path().join("nope.toml")));
+
+    fs::write(&path, "[vector]\nexclude = [\"vendor/**\"]\n").unwrap();
+    assert!(!read_vector_allow_mock(&path));
+
+    fs::write(&path, "[vector]\nallow_mock = true\n").unwrap();
+    assert!(read_vector_allow_mock(&path));
+}
