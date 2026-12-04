@@ -222,10 +222,14 @@ jobs:
 
       - name: Build Optimized Production Binary (native)
         if: matrix.target != 'aarch64-unknown-linux-musl'
+        env:
+          CFLAGS_x86_64_unknown_linux_musl: "-D_GNU_SOURCE -include stdint.h -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t"
         run: cargo build --release --locked --bin weave --target ${{ matrix.target }} --features ${{ matrix.features }}
 
       - name: Build Optimized Production Binary (cross)
         if: matrix.target == 'aarch64-unknown-linux-musl'
+        env:
+          CFLAGS_aarch64_unknown_linux_musl: "-D_GNU_SOURCE -include stdint.h -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t"
         run: cross build --release --locked --bin weave --target ${{ matrix.target }} --features ${{ matrix.features }}
 
       - name: Package Binary & Checksum (Unix)
