@@ -29,6 +29,7 @@ docs/*
 !docs/impl.md
 !docs/issues.md
 !docs/plan.md
+!docs/performancev1.md
 !docs/product/
 !docs/product/**
 .github/copilot-instructions.md

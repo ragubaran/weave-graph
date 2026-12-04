@@ -245,6 +245,6 @@ via `cargo-llvm-cov`; every optional feature verified to add zero new
 dependency edges to a default build's `cargo tree`, with a full empirical
 idle-RSS/latency diff against a captured core-only baseline for `slm` (the
 one feature with a non-trivial resident-memory profile when active). See
-the repository's internal `docs/impl.md`, `docs/perfromancev1.md`, and `docs/performance_compare.md`
+the repository's internal `docs/impl.md`, `docs/performancev1.md`, and `docs/performance_compare.md`
 (not published — see the note at the top of this directory) for the full
 milestone-by-milestone verification record.
