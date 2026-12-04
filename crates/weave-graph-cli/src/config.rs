@@ -297,6 +297,26 @@ pub(crate) fn read_vector_exclude(config_path: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Opt-in escape hatch for item 4 of the roadmap verification pass: with no
+/// real `EmbeddingProvider` shipped yet, `vec_chunks` population is normally
+/// skipped entirely so indexing doesn't pay for placeholder FNV hashes. Set
+/// `weave config set vector.allow_mock true` to still exercise the vector
+/// path (tests, demos) against `MockEmbeddingProvider`.
+#[cfg(feature = "vector")]
+pub(crate) fn read_vector_allow_mock(config_path: &Path) -> bool {
+    let content = match fs::read_to_string(config_path) {
+        Ok(content) => content,
+        Err(_) => return false,
+    };
+    let table: toml::Table = match content.parse() {
+        Ok(table) => table,
+        Err(_) => return false,
+    };
+    get_dotted(&table, "vector.allow_mock")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 fn get_dotted<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
     let mut parts = key.splitn(2, '.');
     let head = parts.next()?;

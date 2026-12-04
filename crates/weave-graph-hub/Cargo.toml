@@ -38,11 +38,6 @@ hub-canvas = ["dep:weave-graph-store-sqlite", "dep:serde", "dep:serde_json"]
 # instead of the registry's own.
 hub-webhooks = []
 hub-compression = ["dep:flate2"]
-# HUB-03: mesh-wide `/mesh/policy-lint` endpoint. Depends on `hub-canvas`
-# deliberately, not just for its SQLite-snapshot-read dependency: it
-# reuses `CanvasAuthorizer` as its own repo-view gate (`docs/proposal-skylos.md`
-# §6.6's explicit instruction — the same authorization *type*, not a second
-# `PolicyLintAuthorizer` invented to parallel it), plus `weave-graph-core`'s
-# own `policy-lint` feature for the `Boundary`/`lint` types and evaluation.
-# Sequenced strictly after FED-01.
+# HUB-03: mesh-wide `/mesh/policy-lint` endpoint. Reuses `CanvasAuthorizer`
+# as its own repo-view gate and `weave-graph-core`'s `policy-lint` feature.
 hub-policy-lint = ["hub-canvas", "dep:serde_yaml", "weave-graph-core/policy-lint"]

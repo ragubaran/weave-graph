@@ -114,9 +114,9 @@ fn ensure_mcp_configured_preserves_existing_servers() {
     let dir = tempfile::tempdir().unwrap();
     let initial = serde_json::json!({
         "mcpServers": {
-            "graft": {
-                "command": "graft",
-                "args": ["mcp"]
+            "filesystem": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
             }
         }
     });
@@ -128,7 +128,7 @@ fn ensure_mcp_configured_preserves_existing_servers() {
     ensure_mcp_configured(dir.path()).unwrap();
     let content = fs::read_to_string(dir.path().join(".mcp.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&content).unwrap();
-    assert!(json["mcpServers"]["graft"].is_object());
+    assert!(json["mcpServers"]["filesystem"].is_object());
     assert!(json["mcpServers"]["weave"].is_object());
 }
 

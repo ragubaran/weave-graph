@@ -8,6 +8,10 @@ description = "Tree-sitter AST extraction, wiring-card generation, and language 
 
 [dependencies]
 tree-sitter = "0.27.0"
+# P16.1's long-tail fallback tier: regex-only extraction for languages
+# with no grammar below. Ungated — its binary-size cost is near-zero
+# next to a tree-sitter grammar table.
+regex = "1.12.2"
 # Core set (impl.md M1.2's original three + M1.2b's four required
 # languages): always compiled in, never gated — every other grammar below
 # is "extended" and behind `lang-extended` (impl.md M3.8's binary-size
@@ -51,6 +55,7 @@ pulldown-cmark = { version = "0.13", optional = true }
 
 [features]
 default = ["lang-extended"]
+hygiene = ["weave-graph-core/hygiene"]
 docs = ["dep:pulldown-cmark"]
 lang-extended = [
     "dep:tree-sitter-bash",

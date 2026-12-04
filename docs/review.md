@@ -12,7 +12,7 @@ checks integrated into pull-request workflows.
 The engineering foundation is real and better than the project's lack of
 traction suggests. However, Weave should not be pursued as another
 general-purpose "code graph for AI agents." That space is already crowded by
-Graft, Sourcegraph, GitNexus, Octocode, Codebase Memory, and similar tools.
+other structural code-graph and search tools.
 
 The resulting product wedge is:
 
@@ -101,14 +101,10 @@ false-positive/false-negative benchmark. Before selling governance, Weave
 needs compiler/LSP/SCIP-grade resolution for a smaller set of priority
 languages, or very explicit "heuristic only" behavior.
 
-Competitors are already moving beyond syntax-only graphs. Graft offers
-optional LSP-resolved edges and publishes agent benchmarks, while Codebase
-Memory claims hybrid type resolution. Graft currently reports substantial
-adoption and published SWE-bench/context benchmarks in its
-[official repository](https://github.com/trailhq/Graft). Sourcegraph already
-combines search, code graph, multi-repository context, and permission
-enforcement in its
-[context platform](https://sourcegraph.com/docs/cody/core-concepts/context).
+Comparable tools are already moving beyond syntax-only graphs: some offer
+optional LSP-resolved edges and published agent benchmarks, others claim hybrid
+type resolution, and mature multi-repository platforms combine search, code
+graph, context, and permission enforcement.
 
 ### 3. The self-hosted security story is not production-ready
 
@@ -177,17 +173,16 @@ The need is real: coding agents benefit from persistent, structural context.
 But "local Tree-sitter graph exposed over MCP" is no longer sufficient
 differentiation.
 
-Current alternatives already advertise:
+Existing approaches in this space generally fall into four categories:
 
-- [Graft](https://github.com/trailhq/Graft): deterministic structural graph,
-  MCP, freshness, call tracing, token budgets, LSP enrichment, and agent
-  benchmarks.
-- [Octocode](https://github.com/Muvon/octocode): Rust, semantic plus structural
-  search, graph traversal, MCP, and a retrieval benchmark.
-- [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp): persistent
-  graph, broad language support, impact analysis, and hybrid type resolution.
-- [Sourcegraph](https://sourcegraph.com/docs/cody/core-concepts/context): mature
-  multi-repository code intelligence and permission-aware retrieval.
+- Deterministic structural graphs with MCP, freshness, call tracing, token
+  budgets, LSP enrichment, and agent benchmarks.
+- Rust-based semantic plus structural search with graph traversal, MCP, and
+  retrieval benchmarks.
+- Persistent graph tools with broad language support, impact analysis, and
+  hybrid type resolution.
+- Mature multi-repository code intelligence platforms with permission-aware
+  retrieval.
 
 Weave's opportunity is not beating all of those at context retrieval. Its
 post-`1.0.1` PR-review direction is the stronger opportunity: combining
@@ -370,4 +365,4 @@ Priorities:
 Continue only if at least three teams use the PR/contract gate weekly and can
 point to real defects or unsafe changes it caught. If users mainly want agent
 context retrieval, stop competing head-on and either integrate with
-Graft/SCIP/LSP or reposition Weave as the governance layer above them.
+SCIP/LSP indexers or reposition Weave as the governance layer above them.

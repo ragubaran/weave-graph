@@ -79,9 +79,9 @@ fn test_cli_init_preserves_existing_mcp_and_updates_ignore() {
 
     let initial_mcp = r#"{
   "mcpServers": {
-    "graft": {
-      "command": "graft",
-      "args": ["mcp"]
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
     }
   }
 }"#;
@@ -104,7 +104,7 @@ fn test_cli_init_preserves_existing_mcp_and_updates_ignore() {
 
     let mcp = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&mcp).unwrap();
-    assert!(json["mcpServers"]["graft"].is_object());
+    assert!(json["mcpServers"]["filesystem"].is_object());
     assert!(json["mcpServers"]["weave"].is_object());
 }
 
@@ -1221,8 +1221,6 @@ fn test_cli_pr_review_scores_a_real_diff_end_to_end() {
     assert!(git(&["config", "user.name", "Test"]));
     std::fs::write(root.join("core.rs"), "pub fn core() {}\n").unwrap();
     std::fs::write(root.join("feature.rs"), "fn feature() { core(); }\n").unwrap();
-    assert!(git(&["add", "-A"]));
-    assert!(git(&["commit", "-q", "-m", "base"]));
 
     Command::cargo_bin("weave")
         .unwrap()
@@ -1236,6 +1234,13 @@ fn test_cli_pr_review_scores_a_real_diff_end_to_end() {
         .arg("index")
         .assert()
         .success();
+
+    // `weave init`/`index` run before this commit, matching real usage:
+    // `.weave/config.toml` lands in the base commit like any other
+    // versioned repo config, not smuggled into the PR diff below as a
+    // newly-added file.
+    assert!(git(&["add", "-A"]));
+    assert!(git(&["commit", "-q", "-m", "base"]));
 
     assert!(git(&["checkout", "-q", "-b", "pr"]));
     std::fs::write(

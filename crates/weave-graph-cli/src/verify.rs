@@ -1,19 +1,6 @@
-//! `weave verify`: deterministic pre-flight checks against the indexed
-//! graph — phantom symbols, submodule encapsulation violations, stale
-//! submodule references, and required-guard caller allowlists
-//! (`docs/proposal-skylos.md` §3.2–3.3). Tri-state: `Pass` (0) nothing
-//! found and every applicable check completed, `Fail` (1) a confirmed
-//! violation, `Incomplete` (2) proof couldn't be established (a
-//! dirty/uninitialized submodule) — never a false `Pass`.
-//!
-//! **`required_guards` (2026-10-09)**: the proposal's own §3.4 correction
-//! note (2026-09-22) retracted an earlier `guards:`/`boundaries:` sketch as
-//! unworkable and named no replacement — this implements a deliberately
-//! narrower mechanism instead of reviving that one: a direct-caller
-//! allowlist (`required_guard_violations`), not a transitive "did we pass
-//! through guard G somewhere upstream" check (the ambiguity that likely
-//! sank the original sketch). `completed_checks`/`skipped_checks` still
-//! name exactly what ran.
+//! Deterministic pre-flight verification: phantom symbols, submodule
+//! boundaries, guard allowlists, secret patterns, and Rust invariants.
+//! Tri-state: `Pass` (0), `Fail` (1), or `Incomplete` (2).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -40,12 +27,9 @@ pub(crate) struct RequiredGuardSpec {
     pub(crate) allowed_callers: Vec<String>,
 }
 
-/// Declarative toggles from `.weave/contracts.yml` (`docs/proposal-skylos.md`
-/// §3.4, the version corrected 2026-09-22, plus `required_guards` added
-/// 2026-10-09 — see this file's own module doc comment). Every field
-/// defaults to its most-verifying value (`required_guards` defaults to
-/// empty, i.e. nothing declared, nothing to check), so an absent file
-/// behaves exactly like the hard-coded behavior before this config existed.
+/// Declarative verification toggles loaded from `.weave/contracts.yml`.
+/// Every field defaults to its most-verifying setting so an absent config
+/// preserves strict verification behavior.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct VerifyConfig {
     pub(crate) enforce_submodule_visibility: bool,
@@ -54,6 +38,10 @@ pub(crate) struct VerifyConfig {
     pub(crate) reject_unresolved_phantom_symbols: bool,
     pub(crate) phantom_symbol_exempt_globs: Vec<String>,
     pub(crate) required_guards: Vec<RequiredGuardSpec>,
+    pub(crate) enforce_secret_patterns: bool,
+    pub(crate) enforce_unsafe_surface: bool,
+    pub(crate) enforce_suppression_citations: bool,
+    pub(crate) ai_invariant_exempt_globs: Vec<String>,
 }
 
 impl Default for VerifyConfig {
@@ -65,14 +53,15 @@ impl Default for VerifyConfig {
             reject_unresolved_phantom_symbols: true,
             phantom_symbol_exempt_globs: Vec::new(),
             required_guards: Vec::new(),
+            enforce_secret_patterns: true,
+            enforce_unsafe_surface: true,
+            enforce_suppression_citations: true,
+            ai_invariant_exempt_globs: Vec::new(),
         }
     }
 }
 
-/// `true`/`false` glob match against a `prefix/**` style pattern only — the
-/// one shape `docs/proposal-skylos.md`'s own example (`"tests/**"`) uses.
-/// Not a general glob engine: a mid-pattern `*` is treated as a literal
-/// character, an honest limitation rather than a silently-wrong match.
+/// Matches simple `prefix/**` directory globs or exact paths.
 fn glob_matches(pattern: &str, path: &str) -> bool {
     match pattern.strip_suffix("/**") {
         Some(prefix) => path == prefix || path.starts_with(&format!("{prefix}/")),
@@ -163,6 +152,31 @@ mod config_file {
     pub(super) struct AiSection {
         #[serde(default)]
         pub(super) phantom_symbols: PhantomSymbolsSection,
+        #[serde(default)]
+        pub(super) invariants: AiInvariantsSection,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct AiInvariantsSection {
+        #[serde(default = "default_true")]
+        pub(super) enforce_secret_patterns: bool,
+        #[serde(default = "default_true")]
+        pub(super) enforce_unsafe_surface: bool,
+        #[serde(default = "default_true")]
+        pub(super) enforce_suppression_citations: bool,
+        #[serde(default)]
+        pub(super) exempt_globs: Vec<String>,
+    }
+
+    impl Default for AiInvariantsSection {
+        fn default() -> Self {
+            Self {
+                enforce_secret_patterns: true,
+                enforce_unsafe_surface: true,
+                enforce_suppression_citations: true,
+                exempt_globs: Vec::new(),
+            }
+        }
     }
 
     #[derive(Deserialize)]
@@ -208,6 +222,10 @@ pub(crate) fn load_config(root: &Path) -> Result<VerifyConfig, String> {
             reject_unresolved_phantom_symbols: file.ai.phantom_symbols.reject_unresolved,
             phantom_symbol_exempt_globs: file.ai.phantom_symbols.exempt_globs,
             required_guards: file.required_guards,
+            enforce_secret_patterns: file.ai.invariants.enforce_secret_patterns,
+            enforce_unsafe_surface: file.ai.invariants.enforce_unsafe_surface,
+            enforce_suppression_citations: file.ai.invariants.enforce_suppression_citations,
+            ai_invariant_exempt_globs: file.ai.invariants.exempt_globs,
         })
     }
     #[cfg(not(feature = "policy-lint"))]
@@ -269,7 +287,7 @@ pub(crate) struct VerifyReport {
 }
 
 impl VerifyReport {
-    /// `--format json`'s schema (`docs/proposal-skylos.md` §3.3).
+    /// Serializes this verification report to JSON (`schema_version: 1`).
     pub(crate) fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "schema_version": 1,
@@ -463,15 +481,7 @@ fn stale_submodule_references(
     Ok(findings)
 }
 
-/// `weave verify [--file <path>] [--range <start:end>] [--submodules]`.
-/// `file`/`range` scope the phantom-symbol and encapsulation checks to one
-/// file (a range narrows which *caller* sites of a submodule boundary
-/// count, per [`submodule_encapsulation_violations`]'s own doc comment);
-/// omitted, every indexed file is in scope. `submodules_only` runs only
-/// the submodule-relevant checks (encapsulation + stale references),
-/// skipping the whole-repo phantom-symbol scan. Reads
-/// `.weave/contracts.yml` (`docs/proposal-skylos.md` §3.4) via
-/// [`load_config`] to toggle checks and exempt paths.
+/// Executes configured verification checks across `root` (or a single `--file`).
 pub(crate) fn cmd_verify(
     root: &Path,
     file: Option<&str>,
@@ -566,6 +576,16 @@ pub(crate) fn cmd_verify(
         completed.push("required_guards");
     }
 
+    run_source_audit_checks(
+        root,
+        submodules_only,
+        &target_paths,
+        &config,
+        &mut findings,
+        &mut completed,
+        &mut skipped,
+    );
+
     let mut summary = SubmoduleSummary {
         total: submodules.len(),
         ..Default::default()
@@ -615,6 +635,98 @@ pub(crate) fn cmd_verify(
         completed_checks: completed,
         skipped_checks: skipped,
     })
+}
+
+fn run_source_audit_checks(
+    root: &Path,
+    submodules_only: bool,
+    target_paths: &[String],
+    config: &VerifyConfig,
+    findings: &mut Vec<Finding>,
+    completed: &mut Vec<&'static str>,
+    skipped: &mut Vec<(&'static str, &'static str)>,
+) {
+    if submodules_only {
+        for name in [
+            "secret_patterns",
+            "unsafe_surface",
+            "suppression_and_citations",
+        ] {
+            skipped.push((
+                name,
+                "--submodules restricts verification to submodule checks",
+            ));
+        }
+        return;
+    }
+
+    let audited_paths: Vec<&String> = target_paths
+        .iter()
+        .filter(|p| {
+            !config
+                .ai_invariant_exempt_globs
+                .iter()
+                .any(|glob| glob_matches(glob, p))
+        })
+        .collect();
+
+    if !config.enforce_secret_patterns {
+        skipped.push((
+            "secret_patterns",
+            "disabled: ai.invariants.enforce_secret_patterns = false",
+        ));
+    } else {
+        completed.push("secret_patterns");
+    }
+    if !config.enforce_unsafe_surface {
+        skipped.push((
+            "unsafe_surface",
+            "disabled: ai.invariants.enforce_unsafe_surface = false",
+        ));
+    } else {
+        completed.push("unsafe_surface");
+    }
+    if !config.enforce_suppression_citations {
+        skipped.push((
+            "suppression_and_citations",
+            "disabled: ai.invariants.enforce_suppression_citations = false",
+        ));
+    } else {
+        completed.push("suppression_and_citations");
+    }
+
+    for rel in audited_paths {
+        let Ok(source) = std::fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        if config.enforce_secret_patterns {
+            for hit in weave_graph_parse::audit::scan_secret_patterns(&source) {
+                findings.push(Finding {
+                    check: hit.check,
+                    file: rel.clone(),
+                    message: hit.message,
+                });
+            }
+        }
+        if config.enforce_unsafe_surface {
+            for hit in weave_graph_parse::audit::scan_rust_unsafe_surface(&source, rel) {
+                findings.push(Finding {
+                    check: hit.check,
+                    file: rel.clone(),
+                    message: hit.message,
+                });
+            }
+        }
+        if config.enforce_suppression_citations {
+            for hit in weave_graph_parse::audit::scan_suppression_and_citations(&source, rel) {
+                findings.push(Finding {
+                    check: hit.check,
+                    file: rel.clone(),
+                    message: hit.message,
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -204,6 +204,12 @@ impl StringInterner {
 /// Sentinel bit marking an overflow index in `ProjectIndex::first_candidate`.
 const OVERFLOW_BIT: u32 = 1 << 31;
 
+/// A short name with more same-named candidates than this is left
+/// unresolved rather than fanned out to every candidate — ubiquitous
+/// short names (`toString`, `get`, `String`) otherwise multiply edge
+/// count by candidate count, observed exploding past 40-90M edges.
+const MAX_HEURISTIC_CANDIDATES: usize = 16;
+
 /// Project-wide symbol table used to turn raw per-file references into edges.
 /// Uses uint32 string interning and inline single-candidate storage to stay
 /// within the 80MB resource envelope.
@@ -304,6 +310,9 @@ impl ProjectIndex {
                 )];
             }
         }
+        if candidates.len() > MAX_HEURISTIC_CANDIDATES {
+            return Vec::new();
+        }
         candidates
             .iter()
             .map(|&m_id| {
@@ -337,6 +346,16 @@ impl ProjectIndex {
         let mut unresolved = Vec::new();
 
         for call in &file.calls {
+            if !call.is_member_call
+                && self.is_blocked_external_import(
+                    file,
+                    file_of(&call.caller_moniker),
+                    &call.callee_name,
+                )
+            {
+                unresolved.push(call.callee_name.clone());
+                continue;
+            }
             let resolved =
                 self.resolve_one(&call.caller_moniker, &call.callee_name, call.is_member_call);
             if resolved.is_empty() {
@@ -363,6 +382,11 @@ impl ProjectIndex {
             let candidates = self.candidates(&structural.target_name);
             if candidates.is_empty() {
                 unresolved.push(structural.target_name.clone());
+                continue;
+            }
+            if candidates.len() > MAX_HEURISTIC_CANDIDATES {
+                unresolved.push(structural.target_name.clone());
+                continue;
             }
             // Every one of several same-named candidates is an inherent
             // ambiguity (the reference alone can't disambiguate further),
@@ -410,6 +434,15 @@ impl ProjectIndex {
             if !self.candidates(&call.callee_name).is_empty() {
                 continue;
             }
+            if !call.is_member_call
+                && fallback.is_blocked_external_import(
+                    file,
+                    file_of(&call.caller_moniker),
+                    &call.callee_name,
+                )
+            {
+                continue;
+            }
             let extractor = extractor_of(&call.caller_moniker);
             for (target, kind, _) in
                 fallback.resolve_one(&call.caller_moniker, &call.callee_name, call.is_member_call)
@@ -447,6 +480,55 @@ impl ProjectIndex {
 
         edges
     }
+
+    fn is_blocked_external_import(
+        &self,
+        file: &ParsedFile,
+        caller_file: &str,
+        short_name: &str,
+    ) -> bool {
+        let Some(imp) = file
+            .imported_symbols
+            .iter()
+            .find(|imp| imp.local_name == short_name)
+        else {
+            return false;
+        };
+        let candidates = self.candidates(short_name);
+        if candidates
+            .iter()
+            .any(|&m_id| file_of(self.interner.resolve(m_id)) == caller_file)
+        {
+            return false;
+        }
+        if is_relative_module(&imp.module_path) {
+            return false;
+        }
+        !candidates.iter().any(|&m_id| {
+            file_matches_module(file_of(self.interner.resolve(m_id)), &imp.module_path)
+        })
+    }
+}
+
+fn is_relative_module(module_path: &str) -> bool {
+    module_path.starts_with('.')
+        || module_path == "crate"
+        || module_path.starts_with("crate::")
+        || module_path == "self"
+        || module_path.starts_with("self::")
+        || module_path == "super"
+        || module_path.starts_with("super::")
+}
+
+fn file_matches_module(file_path: &str, module_path: &str) -> bool {
+    let normalized = module_path.replace("::", "/").replace('.', "/");
+    let stem = file_path.rsplit_once('.').map_or(file_path, |(s, _)| s);
+    stem == normalized
+        || stem.ends_with(&format!("/{normalized}"))
+        || stem.ends_with(&format!("/{normalized}/index"))
+        || stem.ends_with(&format!("/{normalized}/mod"))
+        || stem == format!("{normalized}/index")
+        || stem == format!("{normalized}/mod")
 }
 
 #[cfg(test)]

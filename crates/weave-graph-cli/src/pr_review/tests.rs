@@ -167,6 +167,7 @@ fn synthetic_report(impacted_count: usize) -> blast::BlastReport {
     blast::BlastReport {
         base: "main".to_string(),
         head: "HEAD".to_string(),
+        indexed_sha: None,
         changed_files: Vec::new(),
         impacted: (0..impacted_count)
             .map(|i| (format!("sym{i}"), "f.rs".to_string(), 1))
@@ -174,6 +175,9 @@ fn synthetic_report(impacted_count: usize) -> blast::BlastReport {
         folded: false,
         modules: Vec::new(),
         exported_touched: Vec::new(),
+        candidate_tests: Vec::new(),
+        dynamic_edges: 0,
+        unresolved_refs: 0,
     }
 }
 
@@ -187,6 +191,45 @@ fn oversized_blast_finding_is_a_warning_at_the_high_fanout_threshold() {
     let finding = oversized_blast_finding(&synthetic_report(HIGH_FANOUT)).unwrap();
     assert_eq!(finding.severity, Severity::Warning);
     assert_eq!(finding.id, "oversized-blast-radius");
+}
+
+#[test]
+fn guardrail_modified_finding_is_none_when_no_guardrail_file_changed() {
+    let changed = vec!["src/lib.rs".to_string(), "README.md".to_string()];
+    assert!(guardrail_modified_finding(&changed).is_none());
+}
+
+#[test]
+fn guardrail_modified_finding_is_a_blocker_for_contracts_yml() {
+    let changed = vec![".weave/contracts.yml".to_string()];
+    let finding = guardrail_modified_finding(&changed).unwrap();
+    assert_eq!(finding.severity, Severity::Blocker);
+    assert_eq!(finding.id, "guardrail_modified");
+    assert!(
+        finding.message.contains(".weave/contracts.yml"),
+        "{}",
+        finding.message
+    );
+}
+
+#[test]
+fn guardrail_modified_finding_is_a_blocker_for_policy_yaml() {
+    let changed = vec![".weave/policy.yaml".to_string()];
+    assert_eq!(
+        guardrail_modified_finding(&changed).unwrap().severity,
+        Severity::Blocker
+    );
+}
+
+#[test]
+fn guardrail_modified_finding_is_a_blocker_for_config_toml() {
+    let changed = vec!["src/main.rs".to_string(), ".weave/config.toml".to_string()];
+    let finding = guardrail_modified_finding(&changed).unwrap();
+    assert!(
+        finding.message.contains(".weave/config.toml"),
+        "{}",
+        finding.message
+    );
 }
 
 fn init_repo() -> tempfile::TempDir {

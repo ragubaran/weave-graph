@@ -100,6 +100,81 @@ fn handle_initialize() {
     assert_eq!(res.id, Some(json!(1)));
     let result = res.result.unwrap();
     assert_eq!(result["serverInfo"]["name"], "weave");
+    assert_eq!(result["protocolVersion"], "2025-06-18");
+}
+
+#[test]
+fn mcp_spec_conformance_version_negotiation_and_jsonrpc_errors() {
+    let storage = setup_storage();
+    let handler = McpHandler::new(storage).unwrap();
+
+    for ver in ["2024-11-05", "2025-03-26", "2025-06-18"] {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "initialize",
+            "params": { "protocolVersion": ver }
+        })
+        .to_string();
+        let res = handler.handle_message(&req).unwrap();
+        assert_eq!(res.result.unwrap()["protocolVersion"], ver);
+    }
+
+    let unsupported = json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "initialize",
+        "params": { "protocolVersion": "1999-01-01" }
+    })
+    .to_string();
+    let res = handler.handle_message(&unsupported).unwrap();
+    assert_eq!(res.result.unwrap()["protocolVersion"], "2025-06-18");
+
+    let bad_rpc = json!({
+        "jsonrpc": "1.0",
+        "id": 12,
+        "method": "ping"
+    })
+    .to_string();
+    assert_eq!(
+        handler
+            .handle_message(&bad_rpc)
+            .unwrap()
+            .error
+            .unwrap()
+            .code,
+        -32600
+    );
+
+    let missing_params = json!({
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "tools/call"
+    })
+    .to_string();
+    assert_eq!(
+        handler
+            .handle_message(&missing_params)
+            .unwrap()
+            .error
+            .unwrap()
+            .code,
+        -32602
+    );
+
+    let list_req = json!({
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "tools/list"
+    })
+    .to_string();
+    let tools = handler.handle_message(&list_req).unwrap().result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    for tool in tools {
+        assert_eq!(tool["inputSchema"]["type"], "object");
+    }
 }
 
 #[test]
@@ -145,7 +220,8 @@ fn handle_tools_list() {
         + if cfg!(feature = "notes") { 2 } else { 0 }
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "policy-lint") { 1 } else { 0 }
-        + if cfg!(feature = "fts") { 1 } else { 0 };
+        + if cfg!(feature = "fts") { 1 } else { 0 }
+        + if cfg!(feature = "hygiene") { 1 } else { 0 };
     assert_eq!(tools.len(), expected);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"weave_repo_map"));
@@ -986,6 +1062,35 @@ fn token_normalization_skips_when_no_params() {
         .handle_message_with_token(req, Some("secret"))
         .unwrap();
     assert_eq!(res.error.unwrap().code, -32602);
+}
+
+/// The CSR optimization roadmap's lazy-load fix (§7.3): 1-hop tools must
+/// never pay for it, and multi-hop tools build it exactly once, on demand.
+#[test]
+fn csr_is_only_built_lazily_by_a_tool_that_actually_needs_it() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    assert!(handler.csr.borrow().is_none());
+
+    let file_api_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"weave_file_api","arguments":{"paths":["src/lib.rs"]}}}"#;
+    handler.handle_message(file_api_req);
+    assert!(
+        handler.csr.borrow().is_none(),
+        "weave_file_api is a 1-hop tool, it must never build the CSR"
+    );
+
+    let verify_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"weave_verify","arguments":{"file":"src/lib.rs"}}}"#;
+    handler.handle_message(verify_req);
+    assert!(
+        handler.csr.borrow().is_none(),
+        "weave_verify never does multi-hop traversal, it must never build the CSR"
+    );
+
+    let repo_map_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"weave_repo_map","arguments":{}}}"#;
+    handler.handle_message(repo_map_req);
+    assert!(
+        handler.csr.borrow().is_some(),
+        "weave_repo_map does multi-hop traversal, it must lazily build the CSR on first use"
+    );
 }
 
 #[cfg(test)]

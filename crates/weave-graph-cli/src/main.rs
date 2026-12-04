@@ -16,6 +16,8 @@ mod export;
 mod federation;
 mod git;
 mod hooks;
+#[cfg(feature = "hygiene")]
+mod hygiene_cmd;
 mod index;
 #[cfg(feature = "slm")]
 mod journal;
@@ -36,6 +38,7 @@ mod report;
 mod resource_budget;
 #[cfg(feature = "slm")]
 mod rules;
+mod scip_import;
 #[cfg(feature = "fts")]
 mod search;
 #[cfg(feature = "slm")]
@@ -277,6 +280,27 @@ enum Commands {
         /// List past runs instead of scoring a new one, newest first; optional count (default 20)
         #[arg(long, num_args = 0..=1, default_missing_value = "20")]
         history: Option<usize>,
+        /// Run AST + SimHash code-hygiene checks on changed files (feature: hygiene)
+        #[cfg(feature = "hygiene")]
+        #[arg(long)]
+        hygiene: bool,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// AST + SimHash code hygiene evaluation joined with indexed symbols (feature: hygiene)
+    Hygiene {
+        /// Scope to one indexed file
+        #[arg(long)]
+        file: Option<String>,
+        /// Minimum squiggle probability to report
+        #[arg(long, default_value = "0.55")]
+        threshold: f32,
+        /// Output format: `text` (default) or `json`
+        #[arg(long, default_value = "text")]
+        format: String,
+        /// Fail if any file's hygiene score falls below this threshold
+        #[arg(long)]
+        fail_below: Option<f32>,
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
@@ -355,6 +379,13 @@ enum Commands {
         /// "text" (default) or "json"
         #[arg(long, default_value = "text")]
         format: String,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// Import precise cross-file edges from an existing `.scip` index file
+    ImportScip {
+        /// Path to the binary `.scip` protobuf index file
+        file: PathBuf,
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
@@ -713,25 +744,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             lane,
             check_remote,
             history,
+            #[cfg(feature = "hygiene")]
+            hygiene,
             path,
-        } => pr_review::cmd_pr_review(
-            &path,
-            base.as_deref(),
-            &format,
-            out.as_deref(),
-            &depth,
-            &direction,
-            &fail_on,
-            &waive,
-            reason.as_deref(),
-            as_subject.as_deref(),
-            stack_base.as_deref(),
-            &lane,
-            check_remote,
-            history,
-        )?,
+        } => {
+            #[cfg(feature = "hygiene")]
+            pr_review::cmd_pr_review_with_hygiene(
+                &path,
+                base.as_deref(),
+                &format,
+                out.as_deref(),
+                &depth,
+                &direction,
+                &fail_on,
+                &waive,
+                reason.as_deref(),
+                as_subject.as_deref(),
+                stack_base.as_deref(),
+                &lane,
+                check_remote,
+                history,
+                hygiene,
+            )?;
+            #[cfg(not(feature = "hygiene"))]
+            pr_review::cmd_pr_review(
+                &path,
+                base.as_deref(),
+                &format,
+                out.as_deref(),
+                &depth,
+                &direction,
+                &fail_on,
+                &waive,
+                reason.as_deref(),
+                as_subject.as_deref(),
+                stack_base.as_deref(),
+                &lane,
+                check_remote,
+                history,
+            )?;
+        }
         #[cfg(not(feature = "pr-review"))]
         Commands::PrReview { .. } => feature_not_compiled("weave pr-review", "pr-review"),
+        #[cfg(feature = "hygiene")]
+        Commands::Hygiene {
+            file,
+            threshold,
+            format,
+            fail_below,
+            path,
+        } => hygiene_cmd::cmd_hygiene(&path, file.as_deref(), threshold, &format, fail_below)?,
+        #[cfg(not(feature = "hygiene"))]
+        Commands::Hygiene { .. } => feature_not_compiled("weave hygiene", "hygiene"),
         Commands::Config { action } => match action {
             ConfigAction::Set { key, value, path } => cmd_config_set(&path, &key, &value)?,
             ConfigAction::Get { key, path } => cmd_config_get(&path, &key)?,
@@ -828,6 +892,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?,
         #[cfg(not(feature = "federation"))]
         Commands::Verify { .. } => feature_not_compiled("weave verify", "federation"),
+        Commands::ImportScip { file, path } => {
+            scip_import::cmd_import_scip(&path, &file)?;
+        }
         #[cfg(feature = "hub")]
         Commands::Sync {
             action:
@@ -980,9 +1047,7 @@ fn slm_cmd_doctor() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Parses `--range "100:180"` into `(100, 180)`. A plain, dependency-free
-/// split — the same "lightweight parsing, no heavy dependency" bar
-/// `docs/proposal-skylos.md` sets for `.gitmodules` parsing.
+/// Parses `--range "100:180"` into `(100, 180)` using a lightweight split.
 #[cfg(feature = "federation")]
 fn parse_range(raw: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
     let (start, end) = raw

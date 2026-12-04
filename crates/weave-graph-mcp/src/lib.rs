@@ -10,6 +10,8 @@ mod file_api;
 mod find_all;
 mod freshness;
 mod handler;
+#[cfg(feature = "hygiene")]
+mod hygiene;
 mod impact_radius;
 #[cfg(feature = "notes")]
 mod notes;

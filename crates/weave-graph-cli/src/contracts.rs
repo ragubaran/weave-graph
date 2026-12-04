@@ -562,17 +562,12 @@ fn record_submodule_expectation(
 /// `weave check-contracts --submodules`: report every registered Git
 /// submodule's verification state and, for every provable one (`Clean` or
 /// `Bumped`), diff its current exported API against the last recorded
-/// baseline (`docs/proposal-skylos.md` §3.1). Independent of
-/// `.weave/config.toml`'s `linked_repos` — a repo can have submodules with
-/// no federation link at all, so this never touches the `linked_repos`
-/// requirement `cmd_check_contracts` enforces above.
+/// baseline. Independent of `.weave/config.toml`'s `linked_repos`.
 ///
-/// `Dirty`/`Uninitialized` submodules can't be proven sound against
-/// anything — the tri-state `incomplete` verdict `docs/proposal-skylos.md`
-/// §3.3 describes rather than a false pass — so their contract is not
-/// diffed at all, only reported as blocking. A `Clean`/`Bumped` submodule's
-/// drift only blocks when [`submodule_imported_symbols`] shows the parent
-/// repo actually calls the changed symbol; everything else is
+/// `Dirty`/`Uninitialized` submodules produce an `incomplete` verdict
+/// rather than a false pass — their contract is not diffed, only
+/// reported as blocking. A `Clean`/`Bumped` submodule's drift blocks
+/// only when [`submodule_imported_symbols`] shows the parent repo calls it.
 /// informational, reusing federation's own [`partition_by_scope`]. Every
 /// checked submodule's current contract becomes its new baseline
 /// afterward, whether or not this call reports a blocking diff.

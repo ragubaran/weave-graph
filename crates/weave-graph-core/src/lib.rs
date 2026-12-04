@@ -11,6 +11,8 @@ pub mod embedding;
 mod error;
 #[cfg(feature = "federation")]
 pub mod federation;
+#[cfg(feature = "hygiene")]
+pub mod hygiene;
 pub mod indexer;
 mod model;
 pub mod modules;

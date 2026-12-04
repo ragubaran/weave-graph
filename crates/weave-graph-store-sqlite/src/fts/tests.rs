@@ -190,12 +190,11 @@ fn ensure_fts_table_is_a_no_op_when_the_shape_already_matches() {
         [],
     )
     .unwrap();
-    // `upsert_text` is now a partial-column UPDATE — it needs the row's
-    // symbol_name/signature already written (as production always does
-    // via `replace_row`, never `upsert_text` alone), or there's nothing
-    // for it to update.
+    // `upsert_text` is a full-row `UPDATE` (contentless-delete rejects a
+    // partial-column one), so it re-supplies the same symbol/signature
+    // `replace_row` already wrote for this row earlier in the reindex.
     crate::fts::replace_row(&conn, 1, "authLogin", "fn authLogin()").unwrap();
-    crate::fts::upsert_text(&conn, 1, "", "").unwrap();
+    crate::fts::upsert_text(&conn, 1, "authLogin", "fn authLogin()", "", "").unwrap();
 
     // Re-running ensure_fts_table on an already-current shape must not
     // drop the table and lose the row just written.
@@ -215,6 +214,8 @@ fn upsert_text_makes_body_and_doc_comment_findable() {
     storage
         .upsert_fts_text(
             id,
+            "loadConfig",
+            "fn loadConfig()",
             "fn loadConfig() { read_file_from_disk() }",
             "Reads application settings from disk on startup.",
         )
@@ -242,6 +243,8 @@ fn upsert_text_does_not_spuriously_match_an_unrelated_symbol() {
     storage
         .upsert_fts_text(
             documented_id,
+            "loadConfig",
+            "fn loadConfig()",
             "fn loadConfig() { read_file_from_disk() }",
             "Reads application settings from disk on startup.",
         )
@@ -328,6 +331,97 @@ fn find_all_symbols_with_no_match_returns_empty() {
     assert!(
         storage
             .find_all_symbols("\"nonexistent\"")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// An on-disk DB built before the contentless-delete migration has the
+/// prior 4-column, content-storing `symbol_fts` shape. Opening it with the
+/// current binary must detect the shape mismatch and drop-and-rebuild into
+/// the contentless-delete shape without losing searchability.
+#[test]
+fn ensure_fts_table_migrates_the_prior_non_contentless_four_column_shape() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&conn).unwrap();
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE symbol_fts USING fts5(symbol_name, signature, body, doc_comment, tokenize = 'porter unicode61');
+         INSERT INTO nodes(id, repo_id, path, symbol, kind, line_start, line_end, signature)
+             VALUES (1, 'local', 'src/lib.rs', 'authLogin', 'function', 1, 2, 'fn authLogin()');
+         INSERT INTO symbol_fts(rowid, symbol_name, signature, body, doc_comment) VALUES (1, 'auth Login', 'fn authLogin()', '', '');",
+    )
+    .unwrap();
+
+    crate::fts::ensure_fts_table(&conn).unwrap();
+
+    let hits = crate::fts::search_nodes(&conn, "\"login\"", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].symbol, "authLogin");
+}
+
+/// Contentless-delete rejects a partial-column `UPDATE`, so `upsert_text`
+/// re-supplies `symbol_name`/`signature` on every call — a repeated
+/// backfill (CLI reindex re-running over an unchanged file) must not
+/// silently drop the row's exact-symbol searchability, and a stale body
+/// from the prior call must not remain matchable after the row is
+/// re-indexed (verifies the full-row `UPDATE` actually replaces postings,
+/// not just appends them).
+#[test]
+fn upsert_fts_text_full_row_update_preserves_symbol_name_and_drops_stale_body() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let id = storage
+        .upsert_node(&node("checkJwtTtl", "fn checkJwtTtl()"))
+        .unwrap();
+    storage.rebuild_fts_index().unwrap();
+    storage
+        .upsert_fts_text(id, "checkJwtTtl", "fn checkJwtTtl()", "body one", "doc one")
+        .unwrap();
+    storage
+        .upsert_fts_text(id, "checkJwtTtl", "fn checkJwtTtl()", "body two", "doc two")
+        .unwrap();
+
+    let expanded = weave_graph_core::synonym::expand_query("token lifetime");
+    assert_eq!(
+        storage.search_symbols(&expanded, 10, None).unwrap(),
+        vec![id],
+        "full-row re-update must not drop symbol_name indexing"
+    );
+    assert_eq!(
+        storage.search_symbols("\"two\"", 10, None).unwrap(),
+        vec![id]
+    );
+    assert!(
+        storage
+            .search_symbols("\"one\"", 10, None)
+            .unwrap()
+            .is_empty(),
+        "contentless re-update must not leave the prior body text indexed"
+    );
+}
+
+/// `purge_file_nodes_except` deletes `nodes` rows before calling
+/// `fts::delete_row` by rowid. Contentless-delete tables need no original
+/// column values to process a delete, so this order (unlike a true
+/// external-content design) was never actually a correctness hazard —
+/// pin that down directly rather than only inferring it.
+#[test]
+fn fts_delete_row_by_rowid_works_after_its_nodes_row_is_already_gone() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&conn).unwrap();
+    crate::fts::ensure_fts_table(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO nodes(id, repo_id, path, symbol, kind, line_start, line_end, signature) \
+         VALUES (1, 'local', 'src/lib.rs', 'authLogin', 'function', 1, 2, 'fn authLogin()')",
+        [],
+    )
+    .unwrap();
+    crate::fts::replace_row(&conn, 1, "authLogin", "fn authLogin()").unwrap();
+    conn.execute("DELETE FROM nodes WHERE id = 1", []).unwrap();
+
+    crate::fts::delete_row(&conn, 1).unwrap();
+
+    assert!(
+        crate::fts::search_nodes(&conn, "\"login\"", 10)
             .unwrap()
             .is_empty()
     );

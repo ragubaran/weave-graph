@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::Mutex;
@@ -9,7 +10,10 @@ use std::time::Instant;
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
 
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
-use weave_graph_parse::{ParsedFile, ProjectIndex, parse_file};
+use weave_graph_parse::{
+    ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
+    parse_file,
+};
 use weave_graph_store_sqlite::SqliteStorage;
 
 use crate::resource_budget;
@@ -346,6 +350,10 @@ fn upsert_all_nodes(
     Ok(ids)
 }
 
+/// Re-parse-based edge resolution: still used by `incremental_reindex`,
+/// which already scopes `files` down to the small affected-file closure —
+/// at that size, re-parsing is cheap and not worth the spill-file
+/// machinery `full_reindex` below needs for its every-file pass.
 fn upsert_all_edges(
     storage: &mut SqliteStorage,
     root: &Path,
@@ -383,7 +391,6 @@ fn upsert_all_edges(
         |rel, (resolved, unresolved): (Vec<Edge>, Vec<String>)| {
             let written_rows = resolved.len() + unresolved.len();
             storage.upsert_edges(&resolved)?;
-            use weave_graph_core::Storage;
             storage.purge_file_unresolved_refs("local", rel)?;
             storage.upsert_unresolved_refs("local", rel, &unresolved)?;
             rotate_staged_write(
@@ -395,6 +402,149 @@ fn upsert_all_edges(
             Ok(())
         },
     )?;
+    Ok(())
+}
+
+/// One Pass-1-extracted file's raw, not-yet-resolved edge inputs — exactly
+/// the `ParsedFile` fields `ProjectIndex::resolve_ids` reads (`calls`,
+/// `structural_edges`, `imported_symbols`; never `symbols`) — spilled to
+/// disk as one JSON line so edge resolution never re-invokes tree-sitter
+/// to get them back (Core Invariant 4: holding this for every file of a
+/// 500k-symbol repo in memory instead would blow the 80MB ceiling).
+fn write_unresolved_record(
+    writer: &mut impl Write,
+    rel: &str,
+    calls: &[RawCall],
+    structural_edges: &[RawStructuralEdge],
+    imported_symbols: &[ImportedSymbol],
+) -> Result<(), StorageError> {
+    let record = serde_json::json!({
+        "rel": rel,
+        "calls": calls.iter()
+            .map(|c| serde_json::json!([c.caller_moniker, c.callee_name, c.is_member_call]))
+            .collect::<Vec<_>>(),
+        "structural_edges": structural_edges.iter()
+            .map(|e| serde_json::json!([e.source_moniker, e.target_name, e.kind.as_str()]))
+            .collect::<Vec<_>>(),
+        "imported_symbols": imported_symbols.iter()
+            .map(|i| serde_json::json!([i.local_name, i.module_path]))
+            .collect::<Vec<_>>(),
+    });
+    writeln!(writer, "{record}").map_err(|e| StorageError::Backend(e.to_string()))
+}
+
+fn structural_edge_kind_from_str(s: &str) -> StructuralEdgeKind {
+    match s {
+        "INHERITS" => StructuralEdgeKind::Inherits,
+        "IMPLEMENTS" => StructuralEdgeKind::Implements,
+        "REFERENCES" => StructuralEdgeKind::References,
+        #[cfg(feature = "framework-routes")]
+        "ROUTES_TO" => StructuralEdgeKind::Handles,
+        _ => StructuralEdgeKind::Imports,
+    }
+}
+
+/// Reverses [`write_unresolved_record`]. `symbols` stays empty — Pass 2
+/// never reads it, only `calls`/`structural_edges`/`imported_symbols`.
+fn parsed_file_from_record(line: &str) -> Result<(String, ParsedFile), StorageError> {
+    let v: serde_json::Value =
+        serde_json::from_str(line).map_err(|e| StorageError::Backend(e.to_string()))?;
+    let rel = v["rel"].as_str().unwrap_or_default().to_string();
+    let calls = v["calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let c = c.as_array()?;
+            Some(RawCall {
+                caller_moniker: c.first()?.as_str()?.to_string(),
+                callee_name: c.get(1)?.as_str()?.to_string(),
+                is_member_call: c.get(2)?.as_bool()?,
+            })
+        })
+        .collect();
+    let structural_edges = v["structural_edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let e = e.as_array()?;
+            Some(RawStructuralEdge {
+                source_moniker: e.first()?.as_str()?.to_string(),
+                target_name: e.get(1)?.as_str()?.to_string(),
+                kind: structural_edge_kind_from_str(e.get(2)?.as_str()?),
+            })
+        })
+        .collect();
+    let imported_symbols = v["imported_symbols"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let i = i.as_array()?;
+            Some(ImportedSymbol {
+                local_name: i.first()?.as_str()?.to_string(),
+                module_path: i.get(1)?.as_str()?.to_string(),
+            })
+        })
+        .collect();
+    Ok((
+        rel,
+        ParsedFile {
+            symbols: Vec::new(),
+            calls,
+            structural_edges,
+            imported_symbols,
+        },
+    ))
+}
+
+/// Pass 2, replayed from Pass 1's spill instead of re-parsing: resolves
+/// every file's cached raw calls/structural edges against the now-complete
+/// `project_index` and writes the resulting edges/unresolved refs.
+fn resolve_all_edges_from_spill(
+    storage: &mut SqliteStorage,
+    spill_path: &Path,
+    project_index: &ProjectIndex,
+    moniker_id_to_node: &HashMap<u32, NodeId>,
+    pending_rows: &mut usize,
+    budget: &resource_budget::AdmissionBudget,
+) -> Result<(), StorageError> {
+    let file = fs::File::open(spill_path).map_err(|e| StorageError::Backend(e.to_string()))?;
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|e| StorageError::Backend(e.to_string()))?;
+        if line.is_empty() {
+            continue;
+        }
+        let (rel, parsed) = parsed_file_from_record(&line)?;
+        let (edges, unresolved) = project_index.resolve_ids(&parsed);
+        let resolved: Vec<Edge> = edges
+            .into_iter()
+            .filter_map(|edge| {
+                let src_id = *moniker_id_to_node.get(&edge.source_id)?;
+                let tgt_id = *moniker_id_to_node.get(&edge.target_id)?;
+                Some(Edge {
+                    id: 0,
+                    source_id: src_id,
+                    target_id: tgt_id,
+                    kind: edge.kind,
+                    weight: 1.0,
+                    extractor: edge.extractor,
+                    resolution_kind: Some(edge.resolution_kind.as_str().to_string()),
+                })
+            })
+            .collect();
+        let written_rows = resolved.len() + unresolved.len();
+        storage.upsert_edges(&resolved)?;
+        storage.purge_file_unresolved_refs("local", &rel)?;
+        storage.upsert_unresolved_refs("local", &rel, &unresolved)?;
+        rotate_staged_write(
+            storage,
+            pending_rows,
+            written_rows,
+            budget.staged_write_rows,
+        )?;
+    }
     Ok(())
 }
 
@@ -434,9 +584,16 @@ fn stream_vector_chunks(
     })
 }
 
+/// Item 4 of the §7 roadmap verification pass: no real `EmbeddingProvider`
+/// ships yet, so without this opt-in, `vec_chunks` population is skipped —
+/// avoiding real indexing cost (RSS, wall-clock, disk) for placeholder FNV
+/// hashes nothing queries by default. See `config::read_vector_allow_mock`.
 #[cfg(feature = "vector")]
 fn rebuild_vector_index(root: &Path, storage: &SqliteStorage) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
+    if !crate::config::read_vector_allow_mock(&config_path) {
+        return Ok(());
+    }
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
     let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
     storage.rebuild_vector_index_streaming(&embedder, |insert| {
@@ -453,6 +610,9 @@ fn update_vector_index(
     paths: &[String],
 ) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
+    if !crate::config::read_vector_allow_mock(&config_path) {
+        return Ok(());
+    }
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
     let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
     storage.upsert_vector_index_streaming(&embedder, |insert| {
@@ -534,7 +694,7 @@ fn stream_fts_text(
         let body = source_span(&source, &line_starts, node.line_start, node.line_end)
             .unwrap_or(&node.symbol);
         let doc_comment = doc_comment_above(&source, &line_starts, node.line_start);
-        storage.upsert_fts_text(node.id, body, &doc_comment)
+        storage.upsert_fts_text(node.id, &node.symbol, &node.signature, body, &doc_comment)
     })
 }
 
@@ -608,6 +768,17 @@ pub(crate) fn full_reindex(
     if rebuild_db.exists() {
         fs::remove_file(&rebuild_db)?;
     }
+    // Pass 1's raw calls/structural-edges/imports, one JSON line per file —
+    // Pass 2 replays this instead of re-running tree-sitter over every file
+    // a second time (the roadmap's "double-parse" finding).
+    let spill_path = weave_dir.join("edges.spill");
+    // `symlink_metadata` (not `exists`) so a symlink left at this path is
+    // removed rather than followed into an attacker-chosen target.
+    match fs::symlink_metadata(&spill_path) {
+        Ok(_) => fs::remove_file(&spill_path)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     // `open_rebuild` disables per-commit fsync while staging into the
     // disposable `.rebuild` file before `promote_rebuild` renames it live.
     let mut storage = SqliteStorage::open_rebuild(&rebuild_db)?;
@@ -615,18 +786,28 @@ pub(crate) fn full_reindex(
     let budget = admission_budget();
     let deferred_indexes = storage.drop_non_unique_indexes(&["nodes", "edges"])?;
 
-    // Pass 1 writes nodes only and drops each chunk's `ParsedFile`;
-    // `build_project_index_from_storage` then builds the resolver from SQLite.
+    // Pass 1 writes nodes and spills each file's raw edge inputs; it never
+    // keeps a `ParsedFile` once its chunk is folded. `build_project_index_
+    // from_storage` then builds the resolver from SQLite once every file's
+    // symbols are in.
     let mut total_symbols = 0usize;
     let mut pending_rows = 0usize;
     let nodes_start = Instant::now();
+    // `create_new` (O_CREAT|O_EXCL) refuses to open through an existing
+    // symlink, so a TOCTOU-planted link at this path is never followed.
+    let mut spill_writer = BufWriter::new(
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&spill_path)?,
+    );
     parse_files_bounded(
         root,
         files,
         budget.parse_chunk,
         budget.worker_threads,
         |rel, parsed| {
-            parsed
+            let nodes = parsed
                 .symbols
                 .iter()
                 .map(|symbol| Node {
@@ -639,11 +820,30 @@ pub(crate) fn full_reindex(
                     line_end: symbol.line_end,
                     signature: symbol.signature.clone(),
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (
+                nodes,
+                parsed.calls.clone(),
+                parsed.structural_edges.clone(),
+                parsed.imported_symbols.clone(),
+            )
         },
-        |_rel, nodes: Vec<Node>| {
+        |rel,
+         (nodes, calls, structural_edges, imported_symbols): (
+            Vec<Node>,
+            Vec<RawCall>,
+            Vec<RawStructuralEdge>,
+            Vec<ImportedSymbol>,
+        )| {
             let written_rows = storage.insert_fresh_nodes(&nodes)?.len();
             total_symbols += written_rows;
+            write_unresolved_record(
+                &mut spill_writer,
+                rel,
+                &calls,
+                &structural_edges,
+                &imported_symbols,
+            )?;
             rotate_staged_write(
                 &storage,
                 &mut pending_rows,
@@ -653,6 +853,10 @@ pub(crate) fn full_reindex(
             Ok(())
         },
     )?;
+    spill_writer
+        .flush()
+        .map_err(|e| StorageError::Backend(e.to_string()))?;
+    drop(spill_writer);
     restart_staged_write(&storage, &mut pending_rows)?;
     let nodes_ms = nodes_start.elapsed().as_millis();
 
@@ -661,15 +865,15 @@ pub(crate) fn full_reindex(
     let project_index_ms = project_index_start.elapsed().as_millis();
 
     let edges_start = Instant::now();
-    upsert_all_edges(
+    resolve_all_edges_from_spill(
         &mut storage,
-        root,
+        &spill_path,
         &project_index,
-        files,
         &moniker_id_to_node,
         &mut pending_rows,
         &budget,
     )?;
+    fs::remove_file(&spill_path)?;
     let total_edges = storage.edge_count()?;
     let edges_ms = edges_start.elapsed().as_millis();
 

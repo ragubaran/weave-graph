@@ -726,3 +726,80 @@ fn skip_is_refused_when_the_bound_identity_lacks_the_allow_drift_role() {
     .unwrap_err();
     assert!(err.to_string().contains("not authorized"), "{err}");
 }
+
+#[test]
+fn blast_includes_indexed_sha_candidate_tests_and_uncertainty_counts() {
+    let dir = init_repo();
+    fs::write(
+        dir.path().join("src_mod.rs"),
+        "pub fn compute_val(x: i32) -> i32 { x + 1 }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("tests")).unwrap();
+    fs::write(
+        dir.path().join("tests/mod_test.rs"),
+        "fn test_compute_val() { let _ = compute_val(1); }\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "base");
+    git(dir.path(), &["checkout", "-q", "-b", "pr"]);
+    fs::write(
+        dir.path().join("src_mod.rs"),
+        "pub fn compute_val(x: i32) -> i32 { let _ = phantom_missing(); x + 2 }\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "edit src_mod");
+
+    let root = dir.path();
+    let weave_dir = root.join(".weave");
+    fs::create_dir_all(&weave_dir).unwrap();
+    let active_db = weave_dir.join("graph.db");
+    let files = [root.join("src_mod.rs"), root.join("tests/mod_test.rs")];
+    crate::index::full_reindex(root, &weave_dir, &active_db, &files).unwrap();
+    crate::cache::write_last_indexed_sha(&weave_dir, "deadbeef1234").unwrap();
+
+    let report = compute(root, "main", "all", "callers").unwrap();
+    assert_eq!(report.indexed_sha.as_deref(), Some("deadbeef1234"));
+    assert!(
+        report
+            .candidate_tests
+            .iter()
+            .any(|(s, p, _)| s == "test_compute_val" && p == "tests/mod_test.rs"),
+        "expected test_compute_val in candidate_tests: {:?}",
+        report.candidate_tests
+    );
+    assert!(report.unresolved_refs >= 1);
+
+    let json = report_to_json(&report);
+    assert_eq!(json["indexed_sha"], "deadbeef1234");
+    assert!(
+        !json["candidate_tests"].as_array().unwrap().is_empty(),
+        "{json}"
+    );
+    let md = render_markdown(&report);
+    assert!(md.contains("Indexed revision: `deadbeef1234`"), "{md}");
+    assert!(md.contains("### Candidate tests"), "{md}");
+    assert!(md.contains("Uncertainty:"), "{md}");
+}
+
+#[test]
+fn blast_candidate_tests_respect_rbac_visibility() {
+    use weave_graph_core::Node;
+    let visible = vec![Node {
+        id: 1,
+        repo_id: "local".into(),
+        path: "tests/public_test.rs".into(),
+        symbol: "test_visible".into(),
+        kind: "function".into(),
+        line_start: 1,
+        line_end: 5,
+        signature: "fn test_visible()".into(),
+    }];
+    let mut impacted_ids = std::collections::HashSet::new();
+    impacted_ids.insert(1);
+    // Node id 2 (masked out before collect_candidate_tests) must never leak.
+    impacted_ids.insert(2);
+    let candidates = collect_candidate_tests(&visible, &impacted_ids);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0, "test_visible");
+}

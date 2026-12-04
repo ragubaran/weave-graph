@@ -1,30 +1,22 @@
-//! FTS5 symbol search (feature `fts`). The index is derived from `nodes`
-//! and updated in the transaction that changes a node, so failed reindexes
-//! cannot publish divergent FTS rows.
-//!
-//! `body`/`doc_comment` are a second, independently-managed pair of
-//! columns: the automatic per-node write path below only ever populates
-//! `symbol_name`/`signature` (it has no source-file access), leaving them
-//! empty. The CLI's indexing pass (which does have file access) backfills
-//! them afterward via [`upsert_text`] — same "populate now, backfill body
-//! text via a separate pass" relationship `vector.rs`'s streaming chunk
-//! producer already has to the same node-write path.
+//! FTS5 symbol search (feature `fts`), updated in the same transaction as
+//! its source node so failed reindexes cannot publish divergent rows.
+//! Contentless-delete (`content=''`): no raw text is stored, only token
+//! postings — `body`/`doc_comment` backfill via a separate pass ([`upsert_text`]).
 
 use rusqlite::{Connection, OptionalExtension, params};
 use weave_graph_core::synonym::split_identifier;
 use weave_graph_core::{Node, NodeId, StorageError};
 
-/// Not contentless: verified live that FTS5 refuses a plain `DELETE FROM
-/// tbl WHERE rowid = ?` against a `content=''` table ("cannot DELETE from
-/// contentless fts5 table") — every delete needs the original column
-/// values re-supplied via `INSERT INTO tbl(tbl, rowid, ...) VALUES
-/// ('delete', ...)` instead, which `purge_path`/`purge_missing_nodes`
-/// can't cheaply provide (they delete by rowid/path, not by known prior
-/// content). Contentless mode was proposed and dropped for this reason —
-/// see `analysis_im.md` §10 / `proposal_im.md` §5's own follow-up note.
+/// Contentless-delete: no column has a verbatim duplicate elsewhere
+/// (`symbol_name` is a transform, `body`/`doc_comment` have no other
+/// source), so no raw text is stored at all, only token postings.
+/// `contentless_delete = 1` allows a plain rowid `DELETE` (verified live) —
+/// a bare `content=''` table refuses that without re-supplying old values.
 const SYMBOL_FTS_DDL: &str = "CREATE VIRTUAL TABLE symbol_fts USING fts5(
     symbol_name, signature, body, doc_comment,
-    tokenize = 'porter unicode61'
+    tokenize = 'porter unicode61',
+    content = '',
+    contentless_delete = 1
 )";
 
 fn backend_err(e: rusqlite::Error) -> StorageError {
@@ -96,21 +88,23 @@ pub(crate) fn replace_row(
     insert_row(conn, id, symbol, signature, "", "")
 }
 
-/// Backfills `body`/`doc_comment` for a node whose `symbol_name`/
-/// `signature` row already exists (written by [`replace_row`] on the
-/// same node earlier in the same reindex). A regular (non-contentless)
-/// FTS5 table supports a partial-column `UPDATE` directly — verified
-/// live — so this touches only the two new columns, no need to know or
-/// re-pass `symbol`/`signature`.
+/// Backfills `body`/`doc_comment`, re-supplying `symbol_name`/`signature`
+/// for the same row (written earlier in the same reindex by
+/// [`replace_row`]): a contentless-delete table rejects a partial-column
+/// `UPDATE` ("cannot UPDATE a subset of columns", verified live), so every
+/// update touches all four columns.
 pub(crate) fn upsert_text(
     conn: &Connection,
     id: i64,
+    symbol: &str,
+    signature: &str,
     body: &str,
     doc_comment: &str,
 ) -> Result<(), StorageError> {
     conn.execute(
-        "UPDATE symbol_fts SET body = ?2, doc_comment = ?3 WHERE rowid = ?1",
-        params![id, body, doc_comment],
+        "UPDATE symbol_fts SET symbol_name = ?2, signature = ?3, body = ?4, doc_comment = ?5 \
+         WHERE rowid = ?1",
+        params![id, split_identifier(symbol), signature, body, doc_comment],
     )
     .map_err(backend_err)?;
     Ok(())

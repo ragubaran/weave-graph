@@ -19,6 +19,7 @@ rbac = []
 policy-lint = []
 fts = []
 vector = []
+hygiene = []
 
 [dev-dependencies]
 criterion = "0.8.2"
