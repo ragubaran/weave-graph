@@ -91,6 +91,8 @@ jobs:
       
       # Run Python bindings tests separately for better coverage tracking
       - name: Run Python Bindings Tests
+        env:
+          PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
         run: |
           cd crates/weave-graph-python
           cargo test --features python --lib
