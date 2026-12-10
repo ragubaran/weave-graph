@@ -113,4 +113,52 @@ mod tests {
         assert!(text.contains("processData"), "{text}");
         assert!(text.contains("swallowed_error"), "{text}");
     }
+
+    #[test]
+    fn weave_hygiene_reads_from_disk_and_reports_missing_file() {
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("clean.rs");
+        std::fs::write(&file, "pub fn ok() -> i32 { 1 }\n").unwrap();
+        let path_str = file.to_string_lossy().into_owned();
+
+        let ok_res = run_weave_hygiene(&storage, &path_str, None, 0.55, None);
+        assert!(ok_res.is_error.is_none(), "{:?}", ok_res.is_error);
+        assert!(ok_res.content[0].text.contains("score="));
+
+        let missing = dir.path().join("missing.rs");
+        let err_res = run_weave_hygiene(&storage, &missing.to_string_lossy(), None, 0.55, None);
+        assert_eq!(err_res.is_error, Some(true));
+        assert!(err_res.content[0].text.contains("cannot read"));
+    }
+
+    #[cfg(feature = "rbac")]
+    #[test]
+    fn weave_hygiene_denies_access_under_rbac_guard() {
+        use weave_graph_core::rbac::{Identity, RbacGuard};
+
+        let mut storage = SqliteStorage::open_in_memory().unwrap();
+        storage
+            .upsert_node(&Node {
+                id: 0,
+                repo_id: "local".into(),
+                path: "secret/mod.rs".into(),
+                symbol: "secret_fn".into(),
+                kind: "function".into(),
+                line_start: 1,
+                line_end: 3,
+                signature: "fn secret_fn()".into(),
+            })
+            .unwrap();
+        let guard = RbacGuard::new(Identity::anonymous(), |_| false);
+        let res = run_weave_hygiene(
+            &storage,
+            "secret/mod.rs",
+            Some("fn secret_fn() {}"),
+            0.55,
+            Some(&guard),
+        );
+        assert_eq!(res.is_error, Some(true));
+        assert!(res.content[0].text.contains("access denied"));
+    }
 }
