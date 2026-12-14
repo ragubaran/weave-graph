@@ -1,63 +1,52 @@
 # weave-graph Documentation
 
-This directory is the published, user-facing documentation for `weave` — the
-only part of `docs/` that ships in the repository (everything else is
-internal planning/audit material, gitignored on purpose).
+User-facing documentation for `weave` (`v1.0.1`).
 
-- **[Getting Started](getting-started.md)** — install, initialize a repo, multi-repo federation, run queries.
-- **[Test-install 1.0.1](install-1.0.1-testing.md)** — prepare for the 10 October 2026 maturity release target and verify Homebrew or release-archive installation before trying it on a repository.
-- **[CLI Reference](cli-reference.md)** — every command and flag, divided by profile and tier.
-- **[Configuration Reference](configuration.md)** — `.weave/config.toml`, section by section across all tiers.
-- **[Features](features.md)** — optional Cargo features, profiles, and capabilities.
-- **[Self-Hosted & Custom Tier](self-hosted.md)** — enterprise deployment, RBAC, SCIM 2.0 identity provisioning, policy linting, telemetry, and snapshot registry.
-- **[MCP Integration](mcp-integration.md)** — wiring `weave serve --mcp` into Claude, Cursor, or any MCP-speaking agent.
-- **[CI/CD Pipelines](pipeline.md)** — GitHub Actions integration, L1 cache setup, single mode, multiple mode, and enterprise gates.
-- **[Release Notes](release-notes.md)** — release history and quality gates.
-
+- **[Getting Started](getting-started.md)** — install `v1.0.1`, initialize a repository, configure multi-repo federation, and run queries.
+- **[Verify `v1.0.1` Release Archives](install-1.0.1-testing.md)** — download, verify `SHA256SUMS.txt` checksums, and smoke-test prebuilt `v1.0.1` release binaries across macOS, Linux, and Windows.
+- **[CLI Reference](cli-reference.md)** — every command and flag across Standard (`weave`), Self-Hosted (`weave-custom`), and optional feature builds.
+- **[Configuration Reference](configuration.md)** — `.weave/config.toml` and `.weave/contracts.yml` settings across all tiers.
+- **[Features](features.md)** — Cargo feature bundles (`core`, `team`, `custom`) and standalone optional capabilities (`hygiene`, `notes`, `watch`, `viz`, `slm`, `python`).
+- **[Self-Hosted & Custom Tier](self-hosted.md)** — enterprise deployment (`weave-custom`), query-layer RBAC, SCIM 2.0 provisioning, architectural policy linting, risk-scored PR review, telemetry overlays, and snapshot sync.
+- **[MCP Integration](mcp-integration.md)** — connecting `weave serve --mcp` to Claude Code, Cursor, Codex, or any MCP client.
+- **[CI/CD Pipelines](pipeline.md)** — GitHub Actions workflows, cache hydration, blast-radius gates, and `weave pr-review`.
+- **[Release Notes](release-notes.md)** — `v1.0.1` and `v1.0.0` release history, benchmarks, and engineering gates.
 
 ## What is weave-graph?
 
-`weave` builds a queryable code graph for a repository — symbols, call
-edges, and structural relationships — using deterministic static analysis
-(Tree-sitter parsing, no LLM, no network) and serves it to both a human
-(CLI queries, Markdown/Canvas reports) and AI coding agents (a local Model
-Context Protocol server). The deterministic core has no optional
-dependency: every capability beyond it — Markdown ingestion, multi-repo
-federation, pinned agent notes, a file watcher, natural-language querying,
-alternate storage backends, Python bindings — is an off-by-default Cargo
-feature that costs nothing when not compiled in.
+`weave` builds a queryable code graph for a repository — symbols, call edges, and structural references — using deterministic static analysis (Tree-sitter parsing, embedded SQLite + 32-bit CSR adjacency, zero LLM, zero cloud egress) and serves it to both developers (CLI queries, Markdown/Canvas reports, PR blast radius) and AI coding agents (a localhost-only Model Context Protocol server).
 
-## Installation
+## Installation (`v1.0.1`)
 
-`weave` can be installed via your preferred package manager or built from source:
+Prebuilt binaries for **`weave`** (Standard / `team`) and **`weave-custom`** (Self-Hosted / `custom`) are published on **[GitHub Releases (`v1.0.1`)](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)** with `SHA256SUMS.txt` verification:
 
-### Homebrew (macOS & Linux)
+### 1. Prebuilt Release Binaries (macOS, Linux, Windows)
+
 ```bash
-brew tap weave-graph/tap
-brew install weave
+# macOS (Apple Silicon)
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin weave
+
+# Linux (x86_64 GNU)
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin weave
+
+# Linux (x86_64 static MUSL)
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-x86_64-unknown-linux-musl.tar.gz | tar -xz -C ~/.local/bin weave
 ```
 
-### Cargo (crates.io / Rust Toolchain)
+*(For Intel macOS `x86_64-apple-darwin`, Linux ARM64 `aarch64-unknown-linux-musl`, Windows `x86_64-pc-windows-msvc.zip`, or `weave-custom` archives, see [Verify `v1.0.1` Release Archives](install-1.0.1-testing.md).)*
+
+### 2. Cargo (from Git)
+
 ```bash
-# Recommended default build (Single + Multiple mode federation)
-cargo install weave-graph-cli --features team
+# Standard tier (`docs`, `federation`, `fts`, `vector`)
+cargo install --git https://github.com/ragubaran/weave-graph.git weave-graph-cli --features team
+
+# Self-Hosted / Custom tier (`team` + `rbac`, `policy-lint`, `pr-review`, `hub`, `provenance`, `otel`)
+cargo install --git https://github.com/ragubaran/weave-graph.git weave-graph-cli --features custom
 ```
 
-### npm / npx (Zero-Install for AI Agents & Node.js)
-```bash
-# Instant execution without pre-installation (e.g. for MCP server configuration)
-npx @weave-graph/cli serve --mcp
+### 3. Build from Source
 
-# Global installation
-npm install -g @weave-graph/cli
-```
-
-### Python / pip (`pip`)
-```bash
-pip install weave-graph
-```
-
-### Build from Source
 ```bash
 git clone https://github.com/ragubaran/weave-graph.git
 cd weave-graph
@@ -65,6 +54,6 @@ cargo build --release -p weave-graph-cli --features team
 cp target/release/weave ~/.local/bin/
 ```
 
-See the repository root [`README.md`](../../README.md) for the architecture
-overview and build instructions; this directory is where the day-to-day
-*usage* documentation lives.
+*(For Python bindings, build a wheel locally from `crates/weave-graph-python` with `maturin build --release --features python,extension-module`.)*
+
+See the repository root [`README.md`](../../README.md) and [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) for crate architecture and benchmark summaries.

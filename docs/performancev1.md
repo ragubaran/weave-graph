@@ -1,7 +1,7 @@
 # Weave Graph Performance & Profiling Analysis (v1)
 
 > **Test Environment**: Remote Linux x86_64 VM (`vmi3759337`), 6 vCPUs, 11 GiB RAM (`11,960 MiB`), 8 GiB swap, Rust `1.100.0`, `perf` `6.8.12`.  
-> **Revision**: Measured on `b971593` (after closing the 5-item §7 optimization roadmap: single-pass `edges.spill`, capped `AMBIGUOUS_HEURISTIC` fan-out, lazy CSR loading in `serve --mcp`, `vector.allow_mock` gate on `vec_chunks`, and external-content FTS5 `content='nodes'`), compared directly against the pre-optimization baseline.
+> **Revision**: Measured on `b971593` (after closing the 5-item §7 optimization roadmap: single-pass `edges.spill`, capped `AMBIGUOUS_HEURISTIC` fan-out, lazy CSR loading in `serve --mcp`, `vector.allow_mock` gate on `vec_chunks`, and contentless-delete FTS5 `content=''`, `contentless_delete=1`), compared directly against the pre-optimization baseline.
 
 ---
 
@@ -147,7 +147,7 @@ Evaluated on a pinned multi-language ground-truth corpus (Rust: `auth.rs`, `bill
 
 | SQLite Object | Pre-Optimization (`MiB`) | Post-Optimization (`MiB`) | Delta |
 | :--- | ---: | ---: | :--- |
-| `symbol_fts_content` | `890.09 MiB` | **`0.00 MiB`** | **`-890.09 MiB`** (`content='nodes'` external-content FTS5) |
+| `symbol_fts_content` | `890.09 MiB` | **`0.00 MiB`** | **`-890.09 MiB`** (`content=''`, `contentless_delete=1` contentless-delete FTS5) |
 | `vec_chunks_vector_chunks01` + `00` + `rowids` | `585.78 MiB` | **`0.00 MiB`** | **`-585.78 MiB`** (gated behind `vector.allow_mock`) |
 | `symbol_fts_data` | `357.50 MiB` | `307.02 MiB` | `-50.48 MiB` |
 | `edges` | `329.50 MiB` | `222.75 MiB` | `-106.75 MiB` (capped `AMBIGUOUS_HEURISTIC`) |

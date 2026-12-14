@@ -1,35 +1,30 @@
 # Getting Started
 
-## Install
+## Install (`v1.0.1`)
 
-`weave` is available via package managers or can be built directly from source:
+Prebuilt `v1.0.1` binaries (`weave` and `weave-custom`) are published on **[GitHub Releases](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)** for Linux (`x86_64` GNU/MUSL, `aarch64` MUSL), macOS (Apple Silicon & Intel), and Windows (`x86_64` MSVC). For full checksum verification instructions, see [Verify `v1.0.1` Release Archives](install-1.0.1-testing.md).
 
-The `v1.0.1` maturity release target is **10 October 2026**. For its
-version-pinned Homebrew or release-archive smoke test, use
-[Test-install 1.0.1](install-1.0.1-testing.md); those channels are not treated
-as available until the release artifacts are published.
-
-### Package Managers
+### 1. Prebuilt GitHub Release Archive
 
 ```bash
-# Homebrew (macOS & Linux)
-brew tap weave-graph/tap && brew install weave
+# macOS (Apple Silicon)
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin weave
 
-# Cargo (crates.io / Rust Toolchain)
-# Recommended team build (includes Single mode, Multi-repo federation, and Markdown docs)
-cargo install weave-graph-cli --features team
-
-# Enterprise build (includes RBAC, OTel, Policy Linting, Hub Registry, and Vector search)
-cargo install weave-graph-cli --features custom
-
-# npm / npx (Zero-install instant execution for AI agents)
-npx @weave-graph/cli serve --mcp
-
-# Python / pip (CLI + in-memory bindings)
-pip install weave-graph
+# Linux (x86_64 GNU)
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin weave
 ```
 
-### Build from Source
+### 2. Cargo (from Git)
+
+```bash
+# Standard team build (Single + Multi-repo federation, Markdown docs, FTS5, and vector plumbing)
+cargo install --git https://github.com/ragubaran/weave-graph.git weave-graph-cli --features team
+
+# Self-Hosted / Custom build (adds RBAC, Policy Linting, PR Review, Hub Sync, Provenance, and OTel)
+cargo install --git https://github.com/ragubaran/weave-graph.git weave-graph-cli --features custom
+```
+
+### 3. Build from Source
 
 Requires a Rust 2024-edition toolchain (`rustc 1.93+`):
 
@@ -40,13 +35,9 @@ cargo build --release -p weave-graph-cli --features team
 cp target/release/weave ~/.local/bin/
 ```
 
-- `--features team` (`docs` + `federation` + `fts` + `vector`) is an optional developer/team
-  profile, not required for a single repository.
-- The core-size target applies to `cargo build --release -p
-weave-graph-cli --no-default-features`; the current macOS build is
-  10,128,832 bytes (9.66 MiB). Cargo-default extended-language artifacts are
-  larger and must be measured separately.
-- `--features custom` builds the full self-hosted enterprise suite. See [Self-Hosted](self-hosted.md) and [Features](features.md).
+- `--features team` (`docs` + `federation` + `fts` + `vector`, **`13.45 MiB`** on Linux x86_64) is the Standard `weave` release profile.
+- `--no-default-features` builds the 8-core-language minimal profile (**`12.84 MiB`** on Linux x86_64, `9.67 MiB` on macOS).
+- `--features custom` (**`13.89 MiB`** on Linux x86_64) builds the Self-Hosted `weave-custom` suite. See [Self-Hosted](self-hosted.md) and [Features](features.md).
 
 ---
 

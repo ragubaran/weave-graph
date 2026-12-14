@@ -155,7 +155,7 @@ Used by `weave link`, `weave query-federated`, and `weave check-contracts` (requ
 
 - `[report] format`: Output format (`"canvas"`, `"html"`, or `"all"`). Markdown and JSON Canvas (`.canvas`) are always generated regardless.
 - `[report] auto_open`: Automatically launches the default web browser after generating an HTML report.
-- `[viz] report_type`: Selects between `"static"` (standalone `file://` SVG viewer bundle) and `"server"` (loopback HTTP server on `127.0.0.1`). **Renamed from `[viz] mode`** — the old name collided with `weave init --mode` and other unrelated "mode" concepts in this codebase (see `docs/mode_matrix.md` §1).
+- `[viz] report_type`: Selects between `"static"` (standalone `file://` SVG viewer bundle) and `"server"` (loopback HTTP server on `127.0.0.1`).
 
 ---
 
@@ -293,6 +293,8 @@ Configures lexical and semantic code search:
 Vector metadata records the provider model and dimension fingerprint. Reusing
 an index with an incompatible provider is rejected; rebuild the vector index
 after changing either value.
+
+- `[vector] allow_mock` _(boolean, default: `false`)_: Gates population of `vec_chunks` when the built-in `MockEmbeddingProvider` (`mock-fnv-v1`) is active. Keeping this `false` avoids writing placeholder FNV hashes during `weave index` on `--features team` / `--features custom` builds while keeping lexical FTS5 search active.
 
 ---
 
