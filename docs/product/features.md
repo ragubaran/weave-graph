@@ -1,10 +1,6 @@
 # Features
 
-Everything beyond the deterministic core is an off-by-default Cargo feature.
-The pages below describe implemented interfaces; package, memory, latency,
-and semantic-quality targets remain subject to the gates in the internal audit.
-
-**Correction (this pass):** this table previously grouped `fts`/`vector`/`hub`/`policy-lint`/`otel`/`slm`/`provenance` all under one merged "Custom / Self-Hosted Tier" cell — but `fts`/`vector` are actually part of `team` (the Standard `weave` binary), not Custom-exclusive. Rebuilt with an explicit **Tier** column and a **Default or Optional** column so tier membership and default-compiled status are each their own fact, not folded into one ambiguous label. See [`docs/mode_matrix.md`](../mode_matrix.md) for the full cross-reference, including which of the shared (both-tier) features behave differently once RBAC is active.
+Everything beyond the deterministic core is an off-by-default Cargo feature. The table below separates **Tier** (which prebuilt binary ships the feature) from **Default or Optional** (whether it is compiled into that tier's prebuilt binary or requires a from-source `--features` build). See [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) for the workspace crate layout.
 
 | Feature | Tier | Default or Optional | Flag | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -22,10 +18,11 @@ and semantic-quality targets remain subject to the gates in the internal audit.
 | [`notes`](#notes) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features notes` | Pinned symbol notes, ephemeral (24h TTL) and crystallized tiers, moniker reattachment |
 | [`watch`](#watch) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features watch` | Auto-sync file watcher, debounce queue, blast-radius safety ceiling |
 | [`viz`](#viz) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features viz` | Offline standalone HTML viewer, loopback static report server |
-| [`slm`](#slm) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features slm` | Natural-language terminal query router (`weave ask`), model management, ADR review — see [`docs/slm_status.md`](../slm_status.md) |
+| [`slm`](#slm) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features slm` | Natural-language terminal query router (`weave ask`), model management (`weave slm`), and graph-delta changelog (`weave journal`) |
 | `http-compression` | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features http-compression` | MCP HTTP transport gzip negotiation |
 | [`github-auth`](#github-token-identity) | Structurally Custom-only (hard dependency on `rbac`) | **Optional** even on `weave-custom` — not in its prebuilt binary | `--features github-auth` (pulls in `rbac` via Cargo feature unification) | GitHub API identity lookup from `WEAVE_GITHUB_TOKEN` |
-| [`pr-review`](#pr-review) | Custom only | **Default** in `weave-custom` | `--features pr-review` | Consolidated, risk-scored PR review artifact (`weave pr-review`) with severity/waive/fail-on — approved and fully built; see `impl.md` §13 Phase 11 |
+| [`pr-review`](#pr-review) | Custom only | **Default** in `weave-custom` | `--features pr-review` | Consolidated, risk-scored PR review artifact (`weave pr-review`) with severity/waive/fail-on, stacked branches, JSON/HTML output, and run history |
+| [`hygiene`](#hygiene) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features hygiene` | Pluggable Tree-sitter AST + 40-dim SimHash code hygiene scorer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) |
 | [`python`](#python) | Separate artifact | N/A — its own build | `--features python` | PyO3 Python bindings wheel (`weave-graph-python`) for offline graph analytics |
 | [`turso`](#turso) | Not a `weave-graph-cli` feature at all | N/A | Library crate only, no `--features` flag exists for it | Embedded libSQL `Storage` implementation; not available through `weave` commands |
 | [`framework-routes`](#framework-routes) | Neither — standalone | **Optional** on both; not in any prebuilt binary | `--features framework-routes` | Route/handler detection across Flask, Spring Boot, Axum, and Gin (`weave index`) — a scoped pilot, not a general framework-adapter product surface |
@@ -34,7 +31,7 @@ and semantic-quality targets remain subject to the gates in the internal audit.
 
 - **Core artifact**: The `--no-default-features` core build measures **10,141,152 bytes (9.67 MiB)** on macOS and **13,386,032 bytes (12.77 MiB)** on Linux x86_64 (`scripts/verify_envelope.sh` / `scripts/profile_matrix.sh`, both under the `< 15 MB` / `< 15 MiB` budget); the `vector` profile is **9.77 MiB** on macOS / **12.92 MiB** on Linux. The 500k-symbol 80 MiB RSS budget **passes on Linux x86_64** (`2026-11-16`): `sqlite_mem_500k` peaks at **52 MiB**, Turso `mem_500k` at **55 MiB**, the 200-query MCP session at **13 MiB** (`3 ms/query`), and the full `weave init && weave index` CLI pipeline peaks at **57 MiB** (`<= 80 MiB`, `scripts/pipeline_rss.sh` exit code `0`, closing `PERF-G16` after replacing `ProjectIndex::by_short_name` with an interner + inline `first_candidate: Vec<u32>`; historical pre-fix sequence: `381 → 244 → 162 → 105–110 → 57 MiB`).
 - **Team Profile (`--features team`)**: `docs` + `federation` + `fts` (BM25 search) + `vector` (semantic search). Multi-repo linking, contract checking, Markdown knowledge integration, and code search.
-- **Custom Tier / Self-Hosted Profile (`--features custom`)** — a build tier and separate shipped artifact (`weave-custom`), not a `weave init --mode` value: `team` + `hub` + `hub-provenance` + `provenance` + `rbac` + `otel` + `policy-lint` + `fts` + `vector`. Enables the compiled enterprise feature set. Review each capability's authentication and verification status before deployment; this profile is not a certification of every enterprise control.
+- **Custom Tier / Self-Hosted Profile (`--features custom`)** — a build tier and separate shipped artifact (`weave-custom`, **`13.89 MiB`** on Linux x86_64), not a `weave init --mode` value: `team` + `hub` + `hub-provenance` + `provenance` + `rbac` + `otel` + `policy-lint` + `fts` + `vector` + `pr-review`. Enables the compiled enterprise governance and CI review suite.
 
 ---
 
@@ -215,7 +212,7 @@ and the lightweight `weave-registry` standalone server daemon.
 
 The local-model feature is intentionally not described as a production
 capability yet. Model selection, downloads, grounding, resource limits, and
-quality evaluation remain open; see [unverified claims](../unverified_claims.md).
+quality evaluation remain open; see [`docs/issues.md`](../issues.md).
 
 ## `rbac`
 
@@ -377,5 +374,11 @@ All four core MCP tools (`weave_repo_map`, `weave_file_api`,
 each tool sheds to a coarser tier — module summary → file boundaries →
 symbol-level detail — instead of returning an unbounded blob (e.g. a
 hub symbol's full impact radius on a large repo). Omitting `max_tokens`
-returns exactly today's behavior; no existing caller needs to change. See
-[MCP Integration](mcp-integration.md) for the full tool list and schemas.
+returns exactly today's behavior; no existing caller needs to change. See [MCP Integration](mcp-integration.md) for the full tool list and schemas.
+
+## `hygiene`
+
+Pluggable code hygiene analysis (`--features hygiene`, `+28.19 KiB` binary delta on Linux x86_64) built on `weave-graph-core::hygiene::HygieneAnalyzer` and `weave-graph-parse::hygiene::AstHygieneAnalyzer`. Evaluates Tree-sitter AST metrics (swallowed errors, deep nesting, oversized functions, magic constants) and 40-dimensional SimHash duplicate-block detection, joining findings (`squiggles`) onto indexed graph symbols with query-layer RBAC enforcement:
+- **CLI**: `weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [--format text|json]`
+- **MCP**: `weave_hygiene` (`path`, optional `source`, `threshold`)
+- **PR Review**: `weave pr-review --hygiene` escalates hygiene findings inside exported touched symbols.

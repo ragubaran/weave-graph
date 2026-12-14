@@ -2,7 +2,7 @@
 
 Weave Graph is engineered from the ground up for **zero-cloud, private enterprise environments**. The entire core intelligence engine executes in pure Rust with zero network calls, zero third-party telemetry, zero external database services, and zero LLM dependencies.
 
-For teams running in private VPCs, on-premise data centers, or compliance-restricted air-gapped networks, Weave Graph provides the **`weave-custom` build tier** (`--features custom`), enabling query-layer access controls, architectural policy checks, runtime trace import, and optional snapshot synchronization. It does not provide a built-in SSO/OIDC integration. **Note:** this is a compile-time build tier and separate shipped artifact — not a `weave init --mode` value; `--mode` only ever accepts `single`/`multiple` (see `docs/mode_matrix.md`).
+For teams running in private VPCs, on-premise data centers, or compliance-restricted air-gapped networks, Weave Graph provides the **`weave-custom` build tier** (`--features custom`), enabling query-layer access controls, architectural policy checks, deterministic risk-scored PR review, runtime trace import, and optional snapshot synchronization. It does not provide a built-in SSO/OIDC integration. **Note:** `weave-custom` is a compile-time build tier and separate shipped binary — `weave init --mode` accepts `single` or `multiple` on both `weave` and `weave-custom` (see [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md)).
 
 ---
 
@@ -23,7 +23,8 @@ custom = [
     "otel",            # OpenTelemetry OTLP trace span ingestion and latency overlays
     "policy-lint",     # Declarative architectural boundary linting and drift analytics
     "fts",             # BM25 full-text code search with AST synonym expansion
-    "vector"           # AST-bounded semantic vector search with sqlite-vec
+    "vector",          # sqlite-vec vector retrieval plumbing
+    "pr-review"        # Consolidated, deterministic risk-scored PR review (weave pr-review)
 ]
 ```
 

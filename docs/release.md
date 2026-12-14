@@ -1,13 +1,10 @@
 # Multi-Channel Release & Automation Specification (`release.md`)
 
 > **Document ID**: `release.md`  
-> **Topic**: Production Release Plan & CI/CD Pipeline Automation for Homebrew, Crates.io, npm/npx, and PyPI  
-> **Target Binaries**: `weave` (CLI: standalone stripped executable <15MB, idle RAM <80MB, zero runtime dependencies)  
-> **Crates**: `weave-graph-*` (7 library crates + 1 CLI crate)  
-> **Packages**: Homebrew (`weave`), Crates.io (`weave-graph-*`), npm (`@weave-graph/cli`), PyPI (`weave-graph`)
-> **`v1.0.1` maturity release target**: **10 October 2026**. Until the tag,
-> artifacts, and checksums are published, references to `1.0.1` in this
-> specification describe the target release rather than an available release.
+> **Topic**: Release Pipeline Specification — Automated GitHub Releases (`v1.0.1` Active) & Manual Future Ecosystem Runbooks (Homebrew, crates.io, npm, PyPI)  
+> **Target Binaries**: `weave` (`--features team`) and `weave-custom` (`--features custom`)  
+> **Crates**: `weave-graph-*` (workspace crates at `v1.0.1`)  
+> **Current Live Status (`v1.0.1`)**: **GitHub Releases is active and automated** via `.github/workflows/release.yml` (publishing 12 cross-platform binary archives + `SHA256SUMS.txt` at [`releases/tag/v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)). The Homebrew tap (§2), crates.io (§3), npm (§4), and PyPI (§5) sections below are **planned manual/future runbooks** and are not currently published registries.
 
 ---
 

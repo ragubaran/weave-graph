@@ -1,40 +1,27 @@
-# Test-installing Weave Graph 1.0.1
+# Verifying & Smoke-Testing Weave Graph `v1.0.1` Release Archives
 
-**Maturity release target:** **10 October 2026**. These installation steps are
-pre-release verification instructions until the `v1.0.1` GitHub Release and
-its checksummed artifacts are published.
+Release **`v1.0.1`** is published on **[GitHub Releases](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)** with 12 prebuilt cross-platform archives (`weave` and `weave-custom`) and a consolidated `SHA256SUMS.txt` manifest.
 
-Use this guide to test the `1.0.1` command-line binary before adopting it in a team workflow. Confirm the installed binary reports exactly `weave 1.0.1` before indexing a real repository.
+Use this guide to verify archive integrity and confirm the installed binary reports `weave 1.0.1` before deploying it across a team or CI workflow.
 
-## Homebrew
+## 1. macOS and Linux Release Archives (`.tar.gz`)
 
-This path works only after the `weave-graph/tap` formula has been updated to the `v1.0.1` release asset.
+Select your platform target and variant (`weave` for Standard / `team`, or `weave-custom` for Self-Hosted / `custom`):
 
-```bash
-brew update
-brew tap weave-graph/tap
-brew install weave-graph/tap/weave
-weave --version
-```
-
-If Homebrew reports that the tap or formula is unavailable, use the release archive below. Do not substitute an unverified third-party formula.
-
-## macOS and Linux release archive
-
-The release pipeline emits `.tar.gz` archives for macOS and Linux, not ZIP files. Select the target that matches your machine:
-
-| Platform | Target |
-| --- | --- |
+| Platform | Target Triple |
+| :--- | :--- |
 | Apple Silicon macOS | `aarch64-apple-darwin` |
 | Intel macOS | `x86_64-apple-darwin` |
-| Intel Linux | `x86_64-unknown-linux-musl` |
-| ARM64 Linux | `aarch64-unknown-linux-musl` |
+| Linux `x86_64` (GLIBC) | `x86_64-unknown-linux-gnu` |
+| Linux `x86_64` (Static MUSL) | `x86_64-unknown-linux-musl` |
+| Linux `ARM64` (Static MUSL) | `aarch64-unknown-linux-musl` |
 
-Replace `TARGET` below, then download the archive and the release checksum manifest. These commands assume the `v1.0.1` GitHub Release and its assets have been published.
+Download the archive and `SHA256SUMS.txt`, verify the SHA-256 digest, and extract:
 
 ```bash
-TARGET=x86_64-apple-darwin
-ARCHIVE="weave-v1.0.1-${TARGET}.tar.gz"
+VARIANT=weave          # or weave-custom
+TARGET=aarch64-apple-darwin
+ARCHIVE="${VARIANT}-v1.0.1-${TARGET}.tar.gz"
 BASE="https://github.com/ragubaran/weave-graph/releases/download/v1.0.1"
 
 curl -fLO "$BASE/$ARCHIVE"
@@ -44,13 +31,13 @@ tar -xzf "$ARCHIVE"
 ./weave --version
 ```
 
-On Linux, replace the checksum command with:
+On Linux, use `sha256sum -c -`:
 
 ```bash
 grep "  $ARCHIVE$" SHA256SUMS.txt | sha256sum -c -
 ```
 
-After the version check, place the binary on your user path:
+Move the verified binary onto your `PATH`:
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -59,24 +46,27 @@ export PATH="$HOME/.local/bin:$PATH"
 weave --version
 ```
 
-## Windows ZIP archive
+## 2. Windows Release Archives (`.zip`)
 
-Windows release assets use ZIP. In PowerShell:
+Windows release assets (`weave-v1.0.1-x86_64-pc-windows-msvc.zip` and `weave-custom-v1.0.1-x86_64-pc-windows-msvc.zip`) use ZIP archives. In PowerShell:
 
 ```powershell
 $archive = 'weave-v1.0.1-x86_64-pc-windows-msvc.zip'
 $base = 'https://github.com/ragubaran/weave-graph/releases/download/v1.0.1'
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
+
+$expected = (Select-String -Path SHA256SUMS.txt -Pattern "  $([regex]::Escape($archive))$").Line.Split(' ')[0]
+$actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+if ($expected -ne $actual) { throw "SHA-256 mismatch: expected $expected, got $actual" }
+
 Expand-Archive $archive -DestinationPath weave-1.0.1
 .\weave-1.0.1\weave.exe --version
 ```
 
-Compare `Get-FileHash $archive -Algorithm SHA256` with the matching entry in `SHA256SUMS.txt` before placing `weave.exe` on `PATH`.
+## 3. Disposable Repository Smoke Test
 
-## Smoke test
-
-Run this in a disposable repository after installation:
+Run this quick end-to-end check in a temporary directory:
 
 ```bash
 mkdir weave-1.0.1-smoke && cd weave-1.0.1-smoke
@@ -88,6 +78,6 @@ weave query 'callers(greet)'
 weave report
 ```
 
-Expected result: indexing succeeds, the query names `caller`, and `weave report` creates files under `.weave/report/`.
+Expected result: `weave index` completes cleanly, `weave query 'callers(greet)'` outputs `caller`, and `weave report` writes summary artifacts.
 
-For a normal release install, see [Getting Started](getting-started.md).
+For day-to-day workflows, continue with [Getting Started](getting-started.md).

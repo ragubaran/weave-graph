@@ -26,8 +26,7 @@ weave init [--mode single|multiple]
 
 - `--mode single` _(default)_: Configures single-repository indexing in `.weave/config.toml`.
 - `--mode multiple`: Scaffolds a multi-repo `[federation]` configuration and CI cache templates.
-- **Correction (this pass):** there is no `--path` flag on `weave init` — the real `Init` clap variant (`crates/weave-graph-cli/src/main.rs`) has only `mode`; `weave init` always operates on the current directory. Removed from the synopsis, which previously listed it.
-- `--mode` is a `clap::ValueEnum` (`InitMode`) — any other value is a hard parse error, not a silent fallback to `single`.
+- `--mode` is a `clap::ValueEnum` (`InitMode`) accepting `single` or `multiple` (`weave init` always initializes the current working directory).
 
 #### Actions Performed by `weave init`
 
@@ -264,8 +263,15 @@ weave verify [--file <path>] [--range <start:end>] [--submodules] [--format text
 - `--range <start:end>`: Line range within `--file`, e.g. `"100:180"` — requires `--file`.
 - `--submodules`: Only run submodule-relevant checks (encapsulation + stale references), skipping the phantom-symbol scan.
 - `--format text|json` _(default: `text`)_.
-- **`.weave/contracts.yml`** (optional; absent means every check runs at its most-verifying default) toggles which checks run: `submodules.enforce_visibility`/`reject_dirty_working_tree`/`qualify_changed_commits`, `ai.phantom_symbols.reject_unresolved`/`exempt_globs`, and (2026-10-09) `required_guards` — a list of `{symbol, allowed_callers}` entries, each a direct-caller allowlist: every indexed node with an edge landing on `symbol` must itself be one of `allowed_callers`, or it's a `required_guards` finding. Both `symbol` and `allowed_callers` are monikers (`<path>#<symbol>`, e.g. `src/admin.rs#delete_user`) — the same identity the resolver itself uses. Direct callers only, deliberately not transitive; parsing this section needs `policy-lint` compiled in (same YAML dependency boundary every other `contracts.yml` section already has) — without it, or with no `required_guards` entries declared, the check is reported `skipped`, never a false pass.
-- **Correction (this pass): this command had no documentation at all** — added here for the first time; not previously a gap in an existing synopsis, a wholly missing section.
+- **`.weave/contracts.yml`** (optional; absent means every check runs at its most-verifying default) configures `submodules.*`, `ai.phantom_symbols.*`, `ai.invariants.*` (`reject_undocumented_unsafe`, `reject_library_panics`, `reject_allow_attributes`, `reject_doc_citations_in_code`, `reject_secret_patterns`), and `required_guards` (`{symbol, allowed_callers}` direct-caller allowlists using `<path>#<symbol>` monikers, parsed when `policy-lint` is compiled in).
+
+### `weave import-scip`
+
+Imports compiler-precise cross-file call and reference edges from an existing `.scip` protobuf index into `.weave/graph.db` using a zero-dependency wire decoder (no bundled language server required).
+
+```bash
+weave import-scip <scip-file> [--path <dir>]
+```
 
 ### `weave plan-migration`
 
@@ -275,9 +281,7 @@ Generates a cross-repo migration plan for a deprecated or modified symbol.
 weave plan-migration <symbol> [--path <dir>]
 ```
 
-- **Correction (this pass):** the symbol was previously shown as a `--symbol <name>` flag. It's a positional argument in the real `PlanMigration` clap variant (`crates/weave-graph-cli/src/main.rs`) — real usage is `weave plan-migration AuthService.verify`, not `weave plan-migration --symbol AuthService.verify`.
-
-- Identifies every file, line, and downstream consumer across all linked repositories requiring updates.
+- Identifies every file, line, and downstream consumer across all linked repositories requiring updates (`<symbol>` is a positional argument, e.g. `weave plan-migration AuthService.verify`).
 
 ---
 
@@ -414,7 +418,24 @@ weave slm review-rules [--confirm <idx>] [--reject <idx>] [--path <dir>]
 weave journal [--since <ref>] [--path <dir>]
 ```
 
-- **Correction (this pass):** `weave ask`, `weave slm review-rules`, and `weave journal` each take a `--path <dir>` (default `.`) like every other command — previously missing from all three in this block.
+### `weave hygiene` (feature: `hygiene`)
+
+Evaluates Tree-sitter AST code-hygiene metrics and 40-dimensional SimHash duplicate-block detection, attributing findings (`squiggles`) to indexed symbols.
+
+```bash
+weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [--format text|json] [--path <dir>]
+```
+
+### `weave pr-review` (feature: `pr-review`, default in `weave-custom`)
+
+Generates a consolidated, deterministic risk-scored PR review artifact aggregating blast radius, contract drift, `.weave/policy.yaml` boundary violations, guardrail-file tampering checks, phantom-symbol verification, and optional `--hygiene` findings.
+
+```bash
+weave pr-review --base <git-ref> [--head <git-ref>] [--stack-base <ref|auto>] [--lane <glob>] \
+  [--fail-on blocker|warning|info|none] [--waive <id> --reason <text>] \
+  [--check-remote] [--hygiene] [--format markdown|json|html] [--path <dir>]
+weave pr-review --history [<limit>] [--path <dir>]
+```
 
 ---
 
@@ -431,6 +452,7 @@ weave journal [--since <ref>] [--path <dir>]
 |                         | `[rbac]`             | `require_identity = true` — refuses to start `weave serve --mcp` without `--as` (same as `--require-as`)                                                                      |
 |                         | `[rbac.scim]`        | `token = "<secret>"` — requires a matching `Authorization: Bearer` header on every `weave rbac serve-scim` request                                                            |
 |                         | `[hub]`              | `url = "http://weave-hub:8080"`, `snapshot_retention = 20`, `token = "<secret>"` (only if the registry was started with `--auth-token`)                                       |
-|                         | `[slm]`              | `model = "qwen2.5-coder-0.5b-q4_k_m"`                                                                                                                                         |
+|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes)                                                                                        |
+|                         | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |
 
 `[index]` bailout thresholds are compiled-in defaults, not a config section — see the full Configuration Reference for what's actually read from `.weave/config.toml`.

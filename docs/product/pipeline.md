@@ -345,10 +345,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Weave (Enterprise Custom Profile)
+      - name: Install Weave (Enterprise Custom Profile v1.0.1)
         run: |
-          # No crates.io publish exists yet — install directly from source.
-          cargo install --git https://github.com/ragubaran/weave-graph.git weave-graph-cli --features custom
+          curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-custom-v1.0.1-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin weave
 
       - name: Restore Index Cache
         uses: actions/cache@v4

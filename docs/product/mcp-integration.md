@@ -191,6 +191,7 @@ flowchart LR
 | `weave_recall_notes` | Knowledge (`notes`) | Retrieve live pinned notes (expired notes filtered). | Low |
 | `weave_search_semantic` | Search (`vector`) | Optional vector similarity search over AST-bounded chunks. Learned semantic quality and ANN performance are not certified. | Adaptive |
 | `weave_policy_lint` | Governance (`policy-lint`) | Evaluates `.weave/policy.yaml` architectural boundary rules against the indexed graph. | Adaptive |
+| `weave_hygiene` | Quality (`hygiene`) | Evaluates Tree-sitter AST + 40-dim SimHash code hygiene (`score`, `rl_hygiene`, `archetype`, symbol-attributed `squiggles`), enforcing active `RbacGuard` visibility. | Low |
 
 ---
 
@@ -216,6 +217,8 @@ Traces callers (incoming) and callees (outgoing) up to `depth` hops.
 - **Parameters**:
   - `symbol` *(string, **required**)*: The symbol identifier to traverse (e.g. `AuthService.verify`).
   - `depth` *(integer, optional, default: 2)*: Traversal hop depth.
+  - `direction` *(string, optional)*: `"in"`, `"out"`, or `"both"`.
+  - `precise` *(boolean, optional, default: false)*: When `true`, filters out `[heuristic]` (`AMBIGUOUS_HEURISTIC`) edges along rendered chains.
   - `max_tokens` *(integer, optional)*: Truncates chains with explicit `"... and N more"` markers if budget is exceeded.
 - **RBAC Masking**: masked nodes show as `<rbac: hidden>` (symbol, kind, path) with zero source spans or signatures leaked.
 

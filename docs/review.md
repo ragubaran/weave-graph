@@ -1,13 +1,9 @@
 # Project Review and Viability Verdict
 
 **Review date:** 2026-10-01  
-**Verdict:** Pursue, but narrow the product sharply.
+**Verdict:** Pursue, focused on deterministic offline CI governance and fast local MCP code intelligence.
 
-**Project stage:** `1.0.1` is the maturity target, with release scheduled for
-**Saturday, 10 October 2026**. It is not yet a claim that a `v1.0.1` release
-has been published. After that release boundary, the project moves into
-PR-review mode: deterministic change-risk, contract, policy, and verification
-checks integrated into pull-request workflows.
+> **Post-Release Update (`v1.0.1` Shipped)**: Release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1) is now published on GitHub Releases with all 12 cross-platform binary archives (`weave` and `weave-custom`) and `SHA256SUMS.txt`. Since the initial 2026-10-01 review below, the recommended PR-governance wedge (`weave pr-review`, Phase 11), AI-code invariant checks (`weave verify`, Phase 17), SCIP precision import (`weave import-scip`, P10.6), pluggable code hygiene (`weave hygiene`, Phase 15), and single-pass `edges.spill` / external-content FTS5 optimizations ([`docs/performancev1.md`](performancev1.md)) have all been implemented, verified at `>= 90%` per-crate coverage, and released. The sections below are preserved as the historical strategic assessment that guided Phases 11–17.
 
 The engineering foundation is real and better than the project's lack of
 traction suggests. However, Weave should not be pursued as another
