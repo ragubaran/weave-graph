@@ -28,7 +28,7 @@
 | **Phase 15** | Pluggable Code Hygiene Scorer | `P15.1–P15.4` | `hygiene` (standalone opt-in) | Zero-dep `AstHygieneAnalyzer` (Tree-sitter + 40-dim SimHash), `weave hygiene`, `weave_hygiene`, `pr-review --hygiene` | ✅ **Done** (`v1.0.1`) |
 | **Phase 16** | Long-Tail Language Fallback Tier | `P16.1–P16.3` | Base (`core`) | Deterministic regex symbol extractor for 12+ long-tail languages/build files; remote VM corpus benchmark | ✅ **Done** (`v1.0.1`) |
 | **Phase 17** | Deterministic Security for AI-Generated Code | `P17.1–P17.4` | Base + `pr-review` / `policy-lint` | Guardrail-tampering blocker in `pr-review`, plus secret-pattern, `unsafe`, panic, `#[allow]`, and citation audits | ✅ **Done** (`v1.0.1`) |
-| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | `P18.0–P18.19` | Base (`core`) | Signed wiring cards, static MCP `instructions`, lossless grouped tiers, `impact_radius` direction, hunk-level `weave blast`, multi-seed traversal; savings unclaimed until P18.0 measures them | 🚧 **In Progress** (14 of 20 done: build items and the federation benchmark complete, evaluations planned) |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | `P18.0–P18.20` | Base (`core`) | Signed wiring cards, static MCP `instructions`, lossless grouped tiers, `impact_radius` direction, hunk-level `weave blast`, multi-seed traversal; savings unclaimed until P18.0 measures them | 🚧 **In Progress** (15 of 21 done: build items, the federation benchmark and the CI review job complete; evaluations planned) |
 
 ---
 
@@ -354,6 +354,7 @@ Planned evaluations. Each uses ground truth that is independent of the code unde
 - [ ] **P18.17 — Agent Adoption Protocol (manual, billed)**: The same task set with and without the MCP server, logging tool-call share, API-reported input tokens and test pass, with repeats and variance. Opt-in; never part of CI.
 - [ ] **P18.18 — Hunk-vs-File Shrink Over Repo History**: For the last N commits, compare touched and impacted set sizes at hunk and file precision, and assert hunk is always a subset of file.
 - [x] **P18.19 — Multi-Repo Federation Benchmark**: `scripts/bench_federation.sh` links each of the eight spring-petclinic-microservices services, each as its own weave repo, pairwise (28 pairs) and times index, link, federated reads and contract checks. Results and limits are in [`performancev1.md`](performancev1.md) §9. Link time was about 2× the two repos' cold index time and does not run incrementally; no pair used more than 21 MiB.
+- [x] **P18.20 — CI: Cancel, Skip, and Review This Repo's Own PRs**: `ci.yml` now also runs on PRs to `develop`, cancels a superseded PR run (never a `main` push), and skips every job when a PR only touches `docs/`, `*.md` or `LICENSE`. A new `pr-review` job builds the `custom` tier, indexes the merge commit, runs `weave pr-review --fail-on blocker`, and posts one sticky PR comment (not for fork PRs, whose token is read-only). Dogfooding found a 342 KB report from 969 unresolved-reference warnings on Rust std names, so the markdown now lists at most 50 findings (blockers always) and the workflow trims to the comment limit and uploads the full report. The warnings themselves are a pre-existing false-positive problem in the phantom-symbol check and are not fixed here.
 
 ---
 

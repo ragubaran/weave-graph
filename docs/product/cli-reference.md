@@ -161,6 +161,7 @@ weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>
   - `policy:<rule-id>` _(blocker, needs `policy-lint`)_ — a `.weave/policy.yaml` boundary violation; a safe no-op with no policy file.
   - `phantom:<file>:<message>` _(warning, needs `federation`)_ — an unresolved reference in a changed file, reusing `weave verify`'s own check.
 - Output: one markdown/JSON artifact — a `**Blast radius: Low|Medium|High|Critical** (...)` header, a `### Findings` list (markdown) or `"risk"` string + `"findings"` array of `{id, severity, annotation_level, message, waived}` (JSON, `annotation_level` being GitHub Checks API's own `failure`/`warning`/`notice`) — a stable, documented contract for wiring into an external LLM reviewer or a `gh pr comment`/Checks annotation step.
+- The markdown lists at most 50 findings (every blocker is always listed, and a final line counts the rest); `--format json` keeps all of them. The cap exists because a Rust codebase can produce hundreds of unresolved-reference warnings, which made one report 342 KB, over GitHub's 65,536-character comment limit.
 - Configuration lives in CLI flags / the CI pipeline, never `.weave/config.toml`, by design.
 
 ### `weave hooks install` / `weave hooks uninstall`

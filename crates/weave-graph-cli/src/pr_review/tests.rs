@@ -1150,3 +1150,51 @@ fn a_normal_run_is_recorded_and_then_listed_by_history() {
     )
     .unwrap();
 }
+
+fn finding(id: &str, severity: Severity) -> Finding {
+    Finding {
+        id: id.to_string(),
+        severity,
+        message: format!("message for {id}"),
+    }
+}
+
+#[test]
+fn markdown_caps_findings_but_always_lists_blockers() {
+    let mut findings: Vec<Finding> = (0..120)
+        .map(|i| finding(&format!("w{i}"), Severity::Warning))
+        .collect();
+    findings.push(finding("late-blocker", Severity::Blocker));
+    let text = findings_markdown(&findings, &[]);
+
+    assert!(text.contains("late-blocker"), "{text}");
+    assert_eq!(text.matches("- **[").count(), FINDINGS_BUDGET, "{text}");
+    assert!(text.contains("...and 71 more finding(s)"), "{text}");
+    let blocker_at = text.find("late-blocker").unwrap();
+    assert!(
+        blocker_at < text.find("w0").unwrap(),
+        "blockers lead: {text}"
+    );
+}
+
+#[test]
+fn markdown_lists_every_finding_at_or_under_the_budget() {
+    let findings: Vec<Finding> = (0..FINDINGS_BUDGET)
+        .map(|i| finding(&format!("w{i}"), Severity::Warning))
+        .collect();
+    let text = findings_markdown(&findings, &[]);
+    assert_eq!(text.matches("- **[").count(), FINDINGS_BUDGET);
+    assert!(!text.contains("more finding"), "{text}");
+    assert_eq!(findings_markdown(&[], &[]), "");
+}
+
+#[test]
+fn blockers_beyond_the_budget_are_all_kept() {
+    let findings: Vec<Finding> = (0..FINDINGS_BUDGET + 5)
+        .map(|i| finding(&format!("b{i}"), Severity::Blocker))
+        .collect();
+    let text = findings_markdown(&findings, &["b0".to_string()]);
+    assert_eq!(text.matches("- **[blocker]").count(), FINDINGS_BUDGET + 5);
+    assert!(text.contains("_(waived)_"), "{text}");
+    assert!(!text.contains("more finding"), "{text}");
+}

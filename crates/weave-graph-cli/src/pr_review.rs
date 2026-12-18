@@ -307,12 +307,21 @@ fn risk_header(risk: RiskLevel, report: &blast::BlastReport) -> String {
     )
 }
 
+/// Findings listed in markdown before "and N more". Blockers are always
+/// listed; JSON output keeps every finding.
+const FINDINGS_BUDGET: usize = 50;
+
 fn findings_markdown(findings: &[Finding], waived: &[String]) -> String {
     if findings.is_empty() {
         return String::new();
     }
+    let (blockers, rest): (Vec<&Finding>, Vec<&Finding>) = findings
+        .iter()
+        .partition(|f| f.severity == Severity::Blocker);
+    let room = FINDINGS_BUDGET.saturating_sub(blockers.len());
+    let omitted = rest.len().saturating_sub(room);
     let mut out = String::from("### Findings\n\n");
-    for f in findings {
+    for f in blockers.into_iter().chain(rest.into_iter().take(room)) {
         let mark = if waived.contains(&f.id) {
             " _(waived)_"
         } else {
@@ -324,6 +333,11 @@ fn findings_markdown(findings: &[Finding], waived: &[String]) -> String {
             f.message,
             mark,
             f.id
+        ));
+    }
+    if omitted > 0 {
+        out.push_str(&format!(
+            "- _...and {omitted} more finding(s), none of them blockers; `--format json` lists all._\n"
         ));
     }
     out.push('\n');
