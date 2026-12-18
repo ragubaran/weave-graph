@@ -45,9 +45,12 @@ pub fn weave_file_api(
         .iter()
         .map(|&path| {
             let nodes: Vec<&Node> = all_nodes.iter().filter(|n| n.path == path).collect();
+            // One hidden symbol bars the whole file: the comment run above a
+            // visible symbol can sit inside a hidden symbol's span.
+            let file_visible = mask.is_none_or(|m| nodes.iter().all(|n| m(n).path == n.path));
             let source = args
                 .docs_root
-                .filter(|_| !nodes.is_empty())
+                .filter(|_| file_visible && !nodes.is_empty())
                 .and_then(|root| read_source(root, path));
             let starts = source.as_deref().map(line_starts);
             let mut symbols: Vec<SymbolEntry> = nodes
@@ -55,9 +58,7 @@ pub fn weave_file_api(
                 .map(|n| {
                     let masked = mask.map(|m| m(n));
                     let mut entry = SymbolEntry::from_node(masked.as_ref().unwrap_or(n));
-                    // A masked node's path is redacted; never read its comment.
-                    let visible = masked.as_ref().is_none_or(|m| m.path == n.path);
-                    if let (Some(text), Some(starts), true) = (&source, &starts, visible) {
+                    if let (Some(text), Some(starts)) = (&source, &starts) {
                         entry.doc = doc_summary_above(text, starts, n.line_start);
                     }
                     entry

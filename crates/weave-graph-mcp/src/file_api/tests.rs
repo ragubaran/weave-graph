@@ -291,3 +291,27 @@ fn an_indexed_path_that_escapes_the_root_is_never_read() {
     let symbols = cards(&storage, "../outside.rs", Some(&root), None);
     assert!(symbols.iter().all(|s| s.doc.is_empty()), "{symbols:?}");
 }
+
+#[test]
+fn one_hidden_symbol_bars_comments_for_every_symbol_in_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), DOCUMENTED).unwrap();
+    let storage = docs_storage("a.rs");
+    let hide_bare = |n: &Node| {
+        if n.symbol == "bare" {
+            Node {
+                path: "<rbac: hidden>".to_string(),
+                symbol: "<rbac: hidden>".to_string(),
+                ..n.clone()
+            }
+        } else {
+            n.clone()
+        }
+    };
+    let symbols = cards(&storage, "a.rs", Some(dir.path()), Some(&hide_bare));
+    assert_eq!(symbols.len(), 2);
+    assert!(
+        symbols.iter().all(|s| s.doc.is_empty()),
+        "visible `add` must not get a comment either: {symbols:?}"
+    );
+}

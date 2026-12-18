@@ -214,7 +214,7 @@ Orient the agent with high-level repository architecture.
 Returns micro wiring cards: each symbol's name, kind, line span and declaration signature, without implementation bodies. Each line reads `name [kind] Lstart-end  signature`. Signatures longer than 160 characters (typically body-less structs or constants) are cut and end with `…`.
 - **Parameters**:
   - `paths` *(array of strings, **required**)*: Relative file paths to inspect (e.g., `["src/auth.rs", "src/models.rs"]`).
-  - `docs` *(boolean, optional, default: false)*: Adds the first sentence of each symbol's doc comment on an indented line under it. It reads the requested files from disk at query time (only files that match indexed symbols), so it needs a session with a repo root; without one the result ends with `(docs unavailable: ...)`. Python docstrings sit inside the function body and are not picked up. Symbols hidden by RBAC never carry a comment.
+  - `docs` *(boolean, optional, default: false)*: Adds the first sentence of each symbol's doc comment on an indented line under it. It reads the requested files from disk at query time (only files that match indexed symbols), so it needs a session with a repo root; without one the result ends with `(docs unavailable: ...)`. Python docstrings sit inside the function body and are not picked up. A file that contains any RBAC-hidden symbol gets no comments at all, and is not read.
   - `max_tokens` *(integer, optional)*: Sheds detail in tiers if the budget is exceeded: doc summaries → signatures → line spans → symbol names → per-file counts.
 - **RBAC Masking**: masked symbols (see §9) render as `<rbac: hidden>` with a zeroed `L0-0` span and empty signature; the file's real symbol count is preserved.
 
