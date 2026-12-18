@@ -19,8 +19,10 @@ struct Tokenizers {
 
 #[derive(Clone, Copy, Default)]
 struct Count {
+    estimate: usize,
     words: usize,
     bytes: usize,
+    lines: usize,
     cl100k: usize,
     o200k: usize,
 }
@@ -35,8 +37,10 @@ impl std::ops::Add for Count {
     type Output = Count;
     fn add(self, other: Count) -> Count {
         Count {
+            estimate: self.estimate + other.estimate,
             words: self.words + other.words,
             bytes: self.bytes + other.bytes,
+            lines: self.lines + other.lines,
             cl100k: self.cl100k + other.cl100k,
             o200k: self.o200k + other.o200k,
         }
@@ -54,8 +58,10 @@ impl Tokenizers {
     // Same whitespace split as the MCP crate's `estimate_tokens`.
     fn count(&self, text: &str) -> Count {
         Count {
+            estimate: weave_graph_mcp::estimate_tokens(text),
             words: text.split_whitespace().count(),
             bytes: text.len(),
+            lines: text.lines().count(),
             cl100k: self.cl100k.encode_ordinary(text).len(),
             o200k: self.o200k.encode_ordinary(text).len(),
         }
@@ -70,6 +76,7 @@ struct Row {
     file_api: Count,
     span: Count,
     trace: Count,
+    trace1: Count,
     impact: Count,
     explore: Count,
 }
@@ -206,7 +213,16 @@ fn measure_task(
             json!({"paths": [node.path]}),
         )),
         span: tok.count(&span.join("\n")),
-        trace: tok.count(&tool_text(handler, "weave_trace_calls", symbol.clone())),
+        trace: tok.count(&tool_text(
+            handler,
+            "weave_trace_calls",
+            json!({"symbol": node.symbol, "depth": 2}),
+        )),
+        trace1: tok.count(&tool_text(
+            handler,
+            "weave_trace_calls",
+            json!({"symbol": node.symbol, "depth": 1}),
+        )),
         impact: tok.count(&tool_text(handler, "weave_impact_radius", symbol.clone())),
         explore: tok.count(&tool_text(handler, "weave_explore", symbol)),
     }
@@ -224,7 +240,7 @@ fn median(mut values: Vec<f64>) -> f64 {
 /// `(label, calls, baseline, calls, weave)` per task type, cl100k tokens.
 fn report_tasks(corpus: &str, rows: &[Row]) {
     type Pick = fn(&Row) -> Count;
-    let types: [(&str, usize, Pick, usize, Pick); 3] = [
+    let types: [(&str, usize, Pick, usize, Pick); 4] = [
         (
             "read one function",
             1,
@@ -232,7 +248,8 @@ fn report_tasks(corpus: &str, rows: &[Row]) {
             2,
             |r| r.file_api + r.span,
         ),
-        ("who calls it", 1, |r| r.grep, 1, |r| r.trace),
+        ("who calls it (depth 2)", 1, |r| r.grep, 1, |r| r.trace),
+        ("who calls it (depth 1)", 1, |r| r.grep, 1, |r| r.trace1),
         (
             "orient on it",
             2,
@@ -271,13 +288,21 @@ fn report_tasks(corpus: &str, rows: &[Row]) {
 /// How each estimator compares with the larger of the two BPE counts.
 fn report_estimators(samples: &[Count]) {
     type Estimate = fn(&Count) -> usize;
-    let estimators: [(&str, Estimate); 4] = [
-        ("words (current)", |c| c.words),
-        ("bytes / 4", |c| c.bytes.div_ceil(4)),
-        ("max(words, bytes / 4)", |c| {
-            c.words.max(c.bytes.div_ceil(4))
+    let estimators: [(&str, Estimate); 10] = [
+        ("estimate_tokens (shipped)", |c| c.estimate),
+        ("bytes / 2.5 + lines", |c| {
+            (2 * c.bytes).div_ceil(5) + c.lines
         }),
+        ("(bytes / 3 + lines) x 1.2", |c| {
+            (6 * (c.bytes.div_ceil(3) + c.lines)).div_ceil(5)
+        }),
+        ("words", |c| c.words),
+        ("bytes / 4", |c| c.bytes.div_ceil(4)),
         ("bytes / 3", |c| c.bytes.div_ceil(3)),
+        ("bytes / 2.5", |c| (2 * c.bytes).div_ceil(5)),
+        ("bytes / 4 + lines", |c| c.bytes.div_ceil(4) + c.lines),
+        ("bytes / 3 + lines", |c| c.bytes.div_ceil(3) + c.lines),
+        ("words + bytes / 4", |c| c.words + c.bytes.div_ceil(4)),
     ];
     println!(
         "\n### Estimator vs max(cl100k, o200k), {} samples\n",
@@ -339,6 +364,7 @@ fn run_corpus(corpus: &str, root: &Path, keep: impl Fn(&Node) -> bool, want: usi
         "Per-request fixed cost: `instructions` {} cl100k / {} o200k, `tools/list` {} cl100k / {} o200k.",
         instructions.cl100k, instructions.o200k, tools.cl100k, tools.o200k
     );
+    assert_fixed_cost_within_budget(instructions, tools);
     let mut samples = vec![instructions, tools];
     for r in &rows {
         samples.extend([
@@ -354,16 +380,36 @@ fn run_corpus(corpus: &str, root: &Path, keep: impl Fn(&Node) -> bool, want: usi
     samples
 }
 
-fn assert_words_never_exceed_bpe(samples: &[Count]) {
+fn assert_estimate_is_an_upper_bound(samples: &[Count]) {
     for c in samples {
         assert!(
-            c.words <= c.cl100k.min(c.o200k),
-            "whitespace estimate {} exceeded BPE ({} cl100k / {} o200k)",
-            c.words,
+            c.estimate >= c.cl100k.max(c.o200k),
+            "estimate_tokens {} undercounted BPE ({} cl100k / {} o200k, {} bytes)",
+            c.estimate,
             c.cl100k,
-            c.o200k
+            c.o200k,
+            c.bytes
         );
     }
+}
+
+/// Tripwires, not targets: the tool definitions and `instructions` are
+/// sent with every request, so doubling either is a regression. Headroom
+/// covers the all-features build, which lists more tools.
+const TOOLS_LIST_BUDGET: usize = 2_000;
+const INSTRUCTIONS_BUDGET: usize = 200;
+
+fn assert_fixed_cost_within_budget(instructions: Count, tools: Count) {
+    assert!(
+        tools.bpe() <= TOOLS_LIST_BUDGET,
+        "tools/list is {} tokens (budget {TOOLS_LIST_BUDGET})",
+        tools.bpe()
+    );
+    assert!(
+        instructions.bpe() <= INSTRUCTIONS_BUDGET,
+        "instructions is {} tokens (budget {INSTRUCTIONS_BUDGET})",
+        instructions.bpe()
+    );
 }
 
 fn workspace_crates() -> PathBuf {
@@ -378,7 +424,7 @@ fn fixture_corpus_token_report() {
         dir.path(),
     );
     let samples = run_corpus("parse fixtures", dir.path(), |_| true, 30);
-    assert_words_never_exceed_bpe(&samples);
+    assert_estimate_is_an_upper_bound(&samples);
     report_estimators(&samples);
 }
 
@@ -391,6 +437,6 @@ fn workspace_corpus_token_report() {
         n.path.contains("/src/") && !n.path.contains("/tests/") && !n.path.ends_with("tests.rs")
     };
     let samples = run_corpus("weave-graph crates/", dir.path(), is_source, 40);
-    assert_words_never_exceed_bpe(&samples);
+    assert_estimate_is_an_upper_bound(&samples);
     report_estimators(&samples);
 }
