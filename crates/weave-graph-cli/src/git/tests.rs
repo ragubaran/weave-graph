@@ -489,3 +489,62 @@ fn commits_behind_remote_is_none_without_a_configured_remote() {
 
     assert_eq!(commits_behind_remote(dir.path(), "origin", "main"), None);
 }
+
+#[test]
+fn parse_new_side_hunks_reads_counts_deletions_and_multiple_files() {
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -3 +3 @@ fn a()
+-old
++new
+@@ -10,2 +9,0 @@
+-gone
+-gone too
+@@ -20,0 +19,3 @@
++one
++++ not a header
++@@ -1 +1 @@ not a header either
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,0 +1 @@
++first
+\\ No newline at end of file
+";
+    let hunks = parse_new_side_hunks(diff);
+    assert_eq!(hunks["a.rs"], vec![(3, 3), (9, 10), (19, 21)]);
+    assert_eq!(hunks["b.rs"], vec![(1, 1)]);
+    assert_eq!(hunks.len(), 2);
+}
+
+#[test]
+fn parse_new_side_hunks_skips_deleted_files_and_pure_renames() {
+    let diff = "\
+diff --git a/old.rs b/new.rs
+similarity index 100%
+rename from old.rs
+rename to new.rs
+diff --git a/dead.rs b/dead.rs
+deleted file mode 100644
+--- a/dead.rs
++++ /dev/null
+@@ -1,2 +0,0 @@
+-fn dead() {}
+-fn dead2() {}
+diff --git a/moved.rs b/moved2.rs
+similarity index 90%
+rename from moved.rs
+rename to moved2.rs
+--- a/moved.rs
++++ b/moved2.rs
+@@ -1 +1 @@
+-fn m() {}
++fn m() { 1 }
+";
+    let hunks = parse_new_side_hunks(diff);
+    assert!(!hunks.contains_key("new.rs"), "{hunks:?}");
+    assert!(!hunks.contains_key("dead.rs"), "{hunks:?}");
+    assert_eq!(hunks["moved2.rs"], vec![(1, 1)]);
+}

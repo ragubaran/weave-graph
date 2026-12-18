@@ -1,5 +1,9 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+
+/// New-side `(first, last)` line ranges per changed file, keyed by path.
+pub(crate) type Hunks = HashMap<String, Vec<(u32, u32)>>;
 
 fn run(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
@@ -15,7 +19,86 @@ fn run(root: &Path, args: &[&str]) -> Option<String> {
 }
 
 pub(crate) fn current_sha(root: &Path) -> Option<String> {
-    run(root, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string())
+    resolve_sha(root, "HEAD")
+}
+
+pub(crate) fn resolve_sha(root: &Path, rev: &str) -> Option<String> {
+    run(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .map(|s| s.trim().to_string())
+}
+
+/// Hunks of the PR side of `<base>...<head>`. Prefixes are forced so a
+/// user's `diff.noprefix`/`diff.mnemonicPrefix` config can't change the
+/// `+++ b/<path>` lines the parser keys on. `None` when git fails.
+pub(crate) fn new_side_hunks(root: &Path, base: &str, head: &str) -> Option<Hunks> {
+    let range = format!("{base}...{head}");
+    let args = [
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        range.as_str(),
+    ];
+    run(root, &args).map(|diff| parse_new_side_hunks(&diff))
+}
+
+/// Parses `git diff -U0` output. Each hunk's body is skipped by its line
+/// counts, so added content that happens to start with `+++ ` or `@@ ` is
+/// never mistaken for a header. A pure deletion (`+c,0`) anchors on the
+/// lines either side of the gap so its enclosing symbol still counts.
+fn parse_new_side_hunks(diff: &str) -> Hunks {
+    let mut hunks = Hunks::new();
+    let mut current: Option<String> = None;
+    let mut body_left = 0u32;
+    for line in diff.lines() {
+        if body_left > 0 {
+            // "\ No newline at end of file" markers aren't counted in headers.
+            if !line.starts_with('\\') {
+                body_left -= 1;
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("+++ ") {
+            current = path.strip_prefix("b/").map(str::to_string);
+        } else if let Some((old_count, start, count)) =
+            line.strip_prefix("@@ ").and_then(hunk_header)
+        {
+            body_left = old_count.saturating_add(count);
+            if let Some(path) = &current {
+                let range = match count {
+                    0 => (start.max(1), start.saturating_add(1)),
+                    n => (start, start.saturating_add(n - 1)),
+                };
+                hunks.entry(path.clone()).or_default().push(range);
+            }
+        }
+    }
+    hunks
+}
+
+/// `-a[,b] +c[,d] @@ ...` into `(b, c, d)`; an omitted count means 1.
+fn hunk_header(rest: &str) -> Option<(u32, u32, u32)> {
+    let mut tokens = rest.split_whitespace();
+    let (_, old_count) = start_and_count(tokens.next()?.strip_prefix('-')?)?;
+    let (start, count) = start_and_count(tokens.next()?.strip_prefix('+')?)?;
+    Some((old_count, start, count))
+}
+
+fn start_and_count(spec: &str) -> Option<(u32, u32)> {
+    match spec.split_once(',') {
+        Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
+        None => Some((spec.parse().ok()?, 1)),
+    }
 }
 
 /// `None` on a detached HEAD (`git branch --show-current` prints nothing,

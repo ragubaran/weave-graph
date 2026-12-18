@@ -172,7 +172,7 @@ fn synthetic_report(impacted_count: usize) -> blast::BlastReport {
         impacted: (0..impacted_count)
             .map(|i| (format!("sym{i}"), "f.rs".to_string(), 1))
             .collect(),
-        folded: false,
+        precision: "file",
         modules: Vec::new(),
         exported_touched: Vec::new(),
         candidate_tests: Vec::new(),

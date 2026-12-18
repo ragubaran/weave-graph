@@ -803,3 +803,215 @@ fn blast_candidate_tests_respect_rbac_visibility() {
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].0, "test_visible");
 }
+
+// ─── hunk-level precision ────────────────────────────────────────────────────
+
+fn node(id: NodeId, symbol: &str, lines: (u32, u32)) -> Node {
+    Node {
+        id,
+        repo_id: "local".into(),
+        path: "greeter.py".into(),
+        symbol: symbol.into(),
+        kind: "function".into(),
+        line_start: lines.0,
+        line_end: lines.1,
+        signature: String::new(),
+    }
+}
+
+fn nested_nodes() -> Vec<Node> {
+    vec![
+        node(1, "Greeter", (1, 7)),
+        node(2, "Greeter.hello", (2, 3)),
+        node(3, "Greeter.bye", (5, 6)),
+    ]
+}
+
+fn touched_names(nodes: &[Node], hunks: Option<&Hunks>) -> (Vec<String>, &'static str) {
+    let changed: HashSet<&str> = ["greeter.py"].into_iter().collect();
+    let (touched, precision) = touched_nodes(nodes, &changed, hunks);
+    (
+        touched.iter().map(|n| n.symbol.clone()).collect(),
+        precision,
+    )
+}
+
+fn hunks_at(ranges: &[(u32, u32)]) -> Hunks {
+    [("greeter.py".to_string(), ranges.to_vec())]
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn touched_nodes_keeps_the_innermost_symbol_of_a_nested_edit() {
+    let nodes = nested_nodes();
+    assert_eq!(
+        touched_names(&nodes, Some(&hunks_at(&[(3, 3)]))),
+        (vec!["Greeter.hello".to_string()], "hunk"),
+        "a method edit must not touch its enclosing class"
+    );
+    assert_eq!(
+        touched_names(&nodes, Some(&hunks_at(&[(4, 4)]))).0,
+        vec!["Greeter".to_string()],
+        "a class-level line outside every method touches the class"
+    );
+    assert!(
+        touched_names(&nodes, Some(&hunks_at(&[(9, 9)])))
+            .0
+            .is_empty(),
+        "a hunk past every symbol touches nothing"
+    );
+}
+
+#[test]
+fn touched_nodes_falls_back_to_every_symbol_of_a_file_without_hunks() {
+    let nodes = nested_nodes();
+    let all: Vec<String> = nodes.iter().map(|n| n.symbol.clone()).collect();
+    assert_eq!(touched_names(&nodes, None), (all.clone(), "file"));
+    assert_eq!(
+        touched_names(&nodes, Some(&Hunks::new())),
+        (all, "file"),
+        "a changed file missing from the hunk map keeps file-level marking"
+    );
+}
+
+/// Two independent fns in one file, each with its own caller elsewhere;
+/// the PR edits the body of `edited` only.
+fn two_symbol_pr() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = init_repo();
+    fs::write(
+        dir.path().join("lib.rs"),
+        "fn edited() {}\nfn untouched() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("callers.rs"),
+        "fn calls_edited() { edited(); }\nfn calls_untouched() { untouched(); }\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "base");
+    git(dir.path(), &["checkout", "-q", "-b", "pr"]);
+    fs::write(
+        dir.path().join("lib.rs"),
+        "fn edited() { let _ = 1; }\nfn untouched() {}\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "edit one fn");
+
+    let root = dir.path();
+    let weave_dir = root.join(".weave");
+    fs::create_dir_all(&weave_dir).unwrap();
+    let files = [root.join("lib.rs"), root.join("callers.rs")];
+    crate::index::full_reindex(root, &weave_dir, &weave_dir.join("graph.db"), &files).unwrap();
+    (dir, weave_dir)
+}
+
+fn impacted_names(report: &BlastReport) -> Vec<&str> {
+    report.impacted.iter().map(|(s, _, _)| s.as_str()).collect()
+}
+
+#[test]
+fn hunk_precision_touches_only_the_edited_symbol_in_a_multi_symbol_file() {
+    let (dir, weave_dir) = two_symbol_pr();
+    let head = crate::git::current_sha(dir.path()).unwrap();
+    crate::cache::write_last_indexed_sha(&weave_dir, &head).unwrap();
+
+    let report = compute(dir.path(), "main", "2", "callers").unwrap();
+    let impacted = impacted_names(&report);
+    assert_eq!(report.precision, "hunk");
+    assert!(impacted.contains(&"calls_edited"), "{impacted:?}");
+    assert!(
+        !impacted.contains(&"untouched") && !impacted.contains(&"calls_untouched"),
+        "an unedited sibling in the same file must not be touched: {impacted:?}"
+    );
+    assert!(render_markdown(&report).contains("Hunk-level precision"));
+    assert_eq!(report_to_json(&report)["precision"], "hunk");
+}
+
+#[test]
+fn hunk_precision_falls_back_to_file_level_when_the_index_is_from_another_commit() {
+    let (dir, weave_dir) = two_symbol_pr();
+    let base = crate::git::resolve_sha(dir.path(), "main").unwrap();
+    crate::cache::write_last_indexed_sha(&weave_dir, &base).unwrap();
+
+    let report = compute(dir.path(), "main", "2", "callers").unwrap();
+    assert_eq!(report.precision, "file");
+    assert!(impacted_names(&report).contains(&"calls_untouched"));
+    assert!(render_markdown(&report).contains("File-level precision"));
+}
+
+#[test]
+fn hunk_precision_falls_back_for_a_changed_file_with_uncommitted_edits() {
+    let (dir, weave_dir) = two_symbol_pr();
+    let head = crate::git::current_sha(dir.path()).unwrap();
+    crate::cache::write_last_indexed_sha(&weave_dir, &head).unwrap();
+    fs::write(
+        dir.path().join("lib.rs"),
+        "fn edited() { let _ = 1; }\nfn untouched() { /* wip */ }\n",
+    )
+    .unwrap();
+
+    let report = compute(dir.path(), "main", "2", "callers").unwrap();
+    assert_eq!(report.precision, "file");
+    assert!(impacted_names(&report).contains(&"calls_untouched"));
+}
+
+// ─── candidate tests & bounded markdown ──────────────────────────────────────
+
+#[test]
+fn is_test_path_recognizes_rust_jvm_jest_and_rspec_layouts() {
+    let tests = [
+        "crates/x/src/blast/tests.rs",
+        "src/test.rs",
+        "src/test/java/FooTest.java",
+        "test/helper.js",
+        "web/__tests__/app.js",
+        "spec/models/user_spec.rb",
+        "tests/it.rs",
+        "pkg/foo_test.go",
+        "a.spec.ts",
+        "test_mod.py",
+    ];
+    for path in tests {
+        assert!(is_test_path(path), "{path}");
+    }
+    for path in [
+        "src/lib.rs",
+        "src/testing.rs",
+        "src/contest/mod.rs",
+        "attest/x.rs",
+    ] {
+        assert!(!is_test_path(path), "{path}");
+    }
+}
+
+#[test]
+fn markdown_caps_changed_files_and_folded_module_members() {
+    let files: Vec<String> = (0..30).map(|i| format!("f{i:02}.rs")).collect();
+    let report = BlastReport {
+        base: "main".into(),
+        head: "HEAD".into(),
+        indexed_sha: None,
+        changed_files: files.clone(),
+        impacted: (0..=SYMBOL_BUDGET)
+            .map(|i| (format!("s{i}"), "f00.rs".to_string(), 1))
+            .collect(),
+        precision: "file",
+        modules: vec![("core".to_string(), 30, SYMBOL_BUDGET + 1, files.clone())],
+        exported_touched: Vec::new(),
+        candidate_tests: Vec::new(),
+        dynamic_edges: 0,
+        unresolved_refs: 0,
+    };
+    let md = render_markdown(&report);
+    assert!(md.contains("f19.rs, and 10 more"), "{md}");
+    assert!(!md.contains("f20.rs"), "{md}");
+    assert_eq!(md.matches("and 10 more").count(), 2, "{md}");
+    assert_eq!(
+        report_to_json(&report)["changed_files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        30
+    );
+}
