@@ -23,11 +23,10 @@ about the model's behavior, not a property of the indexed graph.
 
 import argparse
 import json
+import os
 import statistics
 import subprocess
 import sys
-import threading
-import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,8 +91,16 @@ def read_file_tool_schema():
 
 
 def read_file(repo: Path, path: str) -> str:
+    # The model chooses `path`; confine it to `repo` so a prompt-injected
+    # or misbehaving run can't read `../../etc/passwd`-style targets or
+    # follow a symlink out of the repo.
     try:
-        return (repo / path).read_text()
+        resolved = (repo / path).resolve()
+        resolved.relative_to(repo.resolve())
+    except (ValueError, OSError) as e:
+        return f"error: path outside repo: {e}"
+    try:
+        return resolved.read_text()
     except OSError as e:
         return f"error: {e}"
 
@@ -101,9 +108,20 @@ def read_file(repo: Path, path: str) -> str:
 # ---- weave MCP client: drives the real `weave serve --mcp` stdio server ---
 class WeaveMcp:
     def __init__(self, weave_bin: str, repo: Path):
+        # Resolve before applying cwd=repo: a relative executable path
+        # resolved against the child's cwd, instead of the one the user
+        # typed it relative to, would silently run a different binary —
+        # or, if `--repo` points at an untrusted checkout, one planted there.
+        resolved_bin = Path(weave_bin).resolve()
+        if resolved_bin.is_relative_to(repo.resolve()):
+            raise ValueError(f"refusing to run a weave binary from inside --repo: {resolved_bin}")
+        # The weave MCP server has no use for API credentials; keep them
+        # out of its environment rather than inheriting the parent's.
+        child_env = {k: v for k, v in os.environ.items() if "ANTHROPIC" not in k}
         self.proc = subprocess.Popen(
-            [weave_bin, "serve", "--mcp"],
+            [str(resolved_bin), "serve", "--mcp"],
             cwd=repo,
+            env=child_env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -231,8 +249,6 @@ def main() -> int:
     if not args.yes:
         print("\nRefusing to spend money without --yes. Re-run with --dry-run first.", file=sys.stderr)
         return 2
-
-    import os
 
     api_key = os.environ.get(args.api_key_env)
     if not api_key:
