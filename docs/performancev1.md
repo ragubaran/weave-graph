@@ -332,3 +332,114 @@ Measured on the `api-gateway` + `customers-service` pair; times include process 
 - **Java only**, one project, one machine, one binary.
 - **Cross-repo edge counts reflect naming**, as explained above, not real service coupling.
 - **Symbol counts per service are derived**, not read from `weave status`, except for the gateway.
+
+---
+
+## 10. Independent Ground-Truth Evaluations (P18.13–P18.18, 2026-12-18)
+
+Each evaluation below uses ground truth the code under test cannot influence, states its sample size, and names the command that reproduces it, per the rules in the evaluation plan (`docs/impl.md` §18). Two genuine gaps were found and are reported as found, not fixed here.
+
+### 10.1 Call-Graph Accuracy Against Compiler-Precise Edges (P18.13)
+
+```bash
+rustup component add rust-analyzer
+cargo test -p weave-graph-cli --features federation --test call_graph_accuracy -- --ignored --nocapture
+```
+
+Ground truth comes from `rust-analyzer scip crates/weave-graph-core`, decoded independently of weave's own edge resolution. SCIP has no "this is a call" role bit and this project's minimal decoder doesn't read `SymbolInformation.kind` either (guessing its protobuf enum ordinals without the spec in hand risked a silently wrong filter), so `extract_precise_edges`'s existing `"CALLS_EXACT"` label is really "a precise symbol reference" — it also matches type, field and import references, not only calls. Two ground-truth scopes are reported: that label as-is (`all precise references`), and the same set narrowed to targets that are themselves functions or methods using weave's own node *kind* classification (`callable targets only`) — a different, much simpler capability than the edge resolution under test.
+
+| Edge set | Ground-truth scope | Predicted | Ground truth | Matched | Precision | Recall |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| All weave edges (exact + heuristic) | all precise references | 306 | 1138 | 91 | 0.30 | 0.08 |
+| All weave edges (exact + heuristic) | callable targets only | 306 | 135 | 85 | 0.28 | 0.63 |
+| Exact-confidence weave edges only | all precise references | 182 | 1138 | 77 | 0.42 | 0.07 |
+| Exact-confidence weave edges only | callable targets only | 182 | 135 | 71 | 0.39 | 0.53 |
+
+**Limitations**: pairs compare short (unqualified) symbol names, so two methods of the same name on different types are indistinguishable on both sides; one crate (`weave-graph-core`), one corpus; the "all precise references" recall (0.07–0.08) looks much worse than it is because most of that ground truth isn't calls at all — the "callable targets only" row (recall 0.53–0.63) is the fairer read.
+
+### 10.2 Phantom-Symbol Check: False Positives and Recall (P18.14)
+
+```bash
+cargo build --release -p weave-graph-cli --features federation
+scripts/eval_phantom_symbols.sh crates/weave-graph-cli/src
+```
+
+False-positive rate: `weave verify` run over every file of a real, unmodified corpus (`weave-graph-cli/src`, 1,203 indexed symbols). On compiling code every "unresolved reference" finding is a false positive for "this symbol doesn't exist" by definition — the code compiles.
+
+| Metric | Value |
+| :--- | ---: |
+| Indexed symbols | 1203 |
+| `phantom_symbols` findings on clean code (all false positives) | 2526 |
+
+Recall: six real, already-existing call sites in `blast.rs` were mutated one at a time (identifier → nonexistent / near-miss / wrong-module-path), `weave verify --file` was run, and the mutation was reverted.
+
+| Class | Recall |
+| :--- | ---: |
+| nonexistent | 1/2 |
+| near_miss | 1/2 |
+| wrong_module_path | 2/2 |
+
+**Finding, not fixed here**: two mutations were not flagged at all — `capped_list` → `capped_list_zzz_missing` (nonexistent) and `capped_list` → `caped_list` (near-miss, one letter dropped). Both share a real symbol's name as a prefix/near-match. This looks like the phantom check's resolution is, in at least some cases, too lenient toward an unresolved name that closely resembles a real one — worth investigating, not root-caused here.
+
+**Limitations**: n=2 mutations per class, one file, one language (Rust); the false-positive baseline is one corpus, not a representative sample across languages.
+
+### 10.3 Test-Selection Recall for Blast (P18.15)
+
+```bash
+cargo test -p weave-graph-cli --test test_selection_recall -- --ignored --nocapture
+```
+
+Five small, real mutations were applied one at a time to `weave-graph-core` (each in a function this session wrote tests for), each committed as a clean baseline then left uncommitted. `weave_working_tree_impact`'s `candidate_tests` is the prediction; a real `cargo test` run after the same mutation is the ground truth.
+
+| File | Real failing tests | Predicted candidates | Matched |
+| :--- | ---: | ---: | ---: |
+| `changes.rs` (test-path matcher) | 1 | 0 | 0 |
+| `doc_comment.rs` (sentence stops) | 1 | 2 | 0 |
+| `doc_comment.rs` (summary cap) | 2 | 0 | 0 |
+| `csr.rs` (hop count) | 3 | 3 | 3 |
+| `doc_comment.rs` (comment-run stop) | 2 | 2 | 0 |
+
+Overall recall: 3/9 (0.33).
+
+**Finding, not fixed here**: the `csr.rs` row reached perfect recall, proving the mechanism works end to end. The `doc_comment.rs` misses are a real call-graph resolution gap: multiple `#[test]` functions in the same file call the same local helper (`summary(...)`), but only one of them resolved as a caller in the predicted set — not a token-budget or direction issue, since the helper and its other test caller DID appear as dependents. The `changes.rs` row predicting zero candidates for a real failure is unexplained and needs its own investigation.
+
+**Limitations**: one crate, five hand-picked (not random or adversarial) mutations; "recall" here means the predicted set as a whole, not per-mutation.
+
+### 10.4 Answer Sufficiency Without an LLM Judge (P18.16)
+
+```bash
+cargo test -p weave-graph-cli --test answer_sufficiency
+```
+
+Runs in normal CI: fast, deterministic, no LLM, no process spawning beyond the `weave` binary. For every uniquely-named function in the parse fixtures (18 symbols), ground truth is re-derived independently of weave's own fields: the literal declaration line read from disk (never `Node.signature`), and a lexical `name(` scan of the corpus (never weave's own edges).
+
+| Question | Answerable from tool output alone |
+| :--- | ---: |
+| Signature matches the real declaration line | 18/18 |
+| Caller presence matches a lexical scan of the rest of the corpus | 13/18 |
+| Callee presence matches a lexical scan of the function body | 9/18 |
+
+**Limitation**: caller/callee ground truth is a lexical `name(` scan, not a parser — it both over- and under-counts relative to true call sites, so the 13/18 and 9/18 figures are noisy proxies, not a precision/recall claim. The clean 18/18 on signatures is more load-bearing: it confirms the extractor's `signature` field is a faithful transcription of the real declaration on this corpus.
+
+### 10.5 Hunk-vs-File Blast Shrink Over Real History (P18.18)
+
+```bash
+# needs a full git clone (history), not the bare working copy
+cargo build --release -p weave-graph-cli --features team
+scripts/eval_blast_history.sh <path-to-a-full-clone-of-this-repo> 15
+```
+
+For each of the last 15 non-merge commits touching `crates/` in this repository's own history, the commit was checked out into a `git worktree`, indexed at that exact commit (enabling hunk precision), and `weave blast --base <parent>` was run twice: once as indexed, once with `.weave/last_indexed_sha` corrupted (forcing the pre-Phase-18 file-level fallback) — same repo, same diff, only the precision mode differs.
+
+| Metric | Value |
+| :--- | ---: |
+| Commits sampled | 15 |
+| Hunk-precision impacted symbols, summed | 5,626 |
+| File-level impacted symbols, summed | 15,913 |
+| Overall reduction | 65% |
+| Commits where hunk ≤ file held | 15/15 |
+| Commits that actually reached hunk precision (rest fell back to file-level) | 14/15 |
+
+Per-commit reduction ranged from 29% to 93%. The one commit that fell back to file-level still satisfied hunk ≤ file (both runs reported "file"), so the size invariant held on every sampled commit, not just the ones that reached hunk mode.
+
+**Limitations**: 15 commits from one repository's history, one evaluator run (no repeats, unlike §9); "hunk ≤ file" is a structural invariant checked here, not an accuracy claim about which symbols are truly impacted.

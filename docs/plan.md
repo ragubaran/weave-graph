@@ -255,9 +255,8 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
   - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8) and a multi-repo federation benchmark on eight separately indexed microservices (`scripts/bench_federation.sh`; §9).
   - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
   - **CI**: PRs to `develop` run CI, superseded PR runs are cancelled, docs-only PRs skip the jobs, and a `pr-review` job posts the blast-radius review on this repo's own PRs; the markdown report lists at most 50 findings.
-  - **Planned**:
-    - Independent-ground-truth evaluations: call-graph accuracy against compiler-precise edges, phantom-symbol detection by mutation, test-selection recall for blast, and an LLM-free answer-sufficiency check.
-    - A manual, billed agent-adoption protocol.
+  - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). Two genuine gaps were found and reported, not fixed: the phantom check misses some near-miss/nonexistent names, and the call graph sometimes resolves only one of several same-file callers of a shared helper.
+  - **Planned**: a manual, billed agent-adoption protocol (P18.17) — needs live model calls, so it stays out of CI and hasn't been run.
 
 ---
 
