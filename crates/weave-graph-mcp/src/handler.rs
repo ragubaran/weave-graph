@@ -29,7 +29,10 @@ use crate::protocol::{
 use crate::repo_map::weave_repo_map;
 #[cfg(feature = "fts")]
 use crate::tools::FindAllArgs;
-use crate::tools::{ExploreArgs, FileApiArgs, ImpactRadiusArgs, RepoMapArgs, TraceCallsArgs};
+use crate::tools::{
+    ExploreArgs, ExploreFocus, FileApiArgs, ImpactDirection, ImpactRadiusArgs, RepoMapArgs,
+    TraceCallsArgs,
+};
 use crate::trace_calls::weave_trace_calls;
 use crate::verify::{VerifyArgs, weave_verify};
 
@@ -361,6 +364,17 @@ impl McpHandler {
         }
     }
 
+    /// Sent once per session and kept in the client's cached prompt prefix,
+    /// so it must stay static: no version, counts, or repo stats. It names
+    /// only tools every build ships.
+    const INSTRUCTIONS: &'static str = "weave answers code-structure questions from a \
+        prebuilt local graph. Load all weave_* tools together. Before reading a whole file, \
+        call weave_file_api for its signatures and line spans, then read only the span you \
+        need. Before editing a symbol, call weave_impact_radius to see what depends on it. \
+        Use weave_trace_calls for call chains, weave_explore or weave_repo_map with \
+        max_tokens for orientation, weave_verify after an edit, and weave_check_freshness \
+        if answers look stale. Read full source only for behavior questions.";
+
     fn handle_initialize(&self, params: Option<&Value>) -> Value {
         const SUPPORTED: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
         const LATEST: &str = "2025-06-18";
@@ -378,7 +392,8 @@ impl McpHandler {
             "serverInfo": {
                 "name": "weave",
                 "version": env!("CARGO_PKG_VERSION")
-            }
+            },
+            "instructions": Self::INSTRUCTIONS
         })
     }
 
@@ -386,21 +401,20 @@ impl McpHandler {
         let tools = vec![
             ToolDefinition {
                 name: "weave_repo_map".to_string(),
-                description:
-                    "Progressive architectural orientation of active modules (~200 tokens)."
-                        .to_string(),
+                description: "Use first in an unfamiliar repo: ranked overview of files, or of modules."
+                    .to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "max_files": { "type": "integer", "description": "Max number of files to surface" },
-                        "module": { "type": "boolean", "description": "Module-level orientation: one line per Louvain module (label, file count, symbol count, cross-edges, member files)" },
-                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling: sheds lines to fit (replaces max_files truncation)" }
+                        "max_files": { "type": "integer", "description": "Max files to list" },
+                        "module": { "type": "boolean", "description": "One line per module instead of per file" },
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; sheds lines to fit" }
                     }
                 }),
             },
             ToolDefinition {
                 name: "weave_file_api".to_string(),
-                description: "Returns micro wiring cards for requested files (~60 tokens/file)."
+                description: "Use before reading a file: every symbol's signature and line span, so you read only the lines you need."
                     .to_string(),
                 input_schema: json!({
                     "type": "object",
@@ -408,35 +422,36 @@ impl McpHandler {
                         "paths": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "File paths to generate wiring cards for"
+                            "description": "Repo-relative file paths"
                         },
-                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling: sheds tiers (full cards → symbol names → counts) on overflow" }
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; sheds signatures, then spans, then names" }
                     },
                     "required": ["paths"]
                 }),
             },
             ToolDefinition {
                 name: "weave_trace_calls".to_string(),
-                description: "Traverses incoming/outgoing call chains up to N hops.".to_string(),
+                description: "Use to see who calls a symbol and what it calls, up to `depth` hops.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "symbol": { "type": "string", "description": "Symbol name to trace" },
-                        "depth": { "type": "integer", "description": "Traversal depth in hops" },
-                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling: truncates chains with explicit 'and N more' markers" },
-                        "precise_only": { "type": "boolean", "description": "Drop heuristically-resolved callers from the incoming chain (P10.5); the outgoing chain has no per-edge confidence to filter on" }
+                        "depth": { "type": "integer", "description": "Hops in each direction (default 2)" },
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; groups by file, then truncates with 'and N more'" },
+                        "precise_only": { "type": "boolean", "description": "Hide callers resolved only by name heuristics" }
                     },
                     "required": ["symbol"]
                 }),
             },
             ToolDefinition {
                 name: "weave_impact_radius".to_string(),
-                description: "Computes topological blast radius for proposed changes.".to_string(),
+                description: "Use before changing a symbol: everything that transitively depends on it, so what can break.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "symbol": { "type": "string", "description": "Root symbol being changed" },
-                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling: sheds to a file-level, then module-level summary on overflow" }
+                        "symbol": { "type": "string", "description": "Symbol being changed" },
+                        "direction": { "type": "string", "enum": ["callees", "callers", "both"], "description": "callers (default) = what depends on it; callees = what it depends on" },
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; groups by file, then sheds to file and module summaries" }
                     },
                     "required": ["symbol"]
                 }),
@@ -468,7 +483,7 @@ impl McpHandler {
             #[cfg(feature = "vector")]
             ToolDefinition {
                 name: "weave_search_semantic".to_string(),
-                description: "Binary-ANN-then-int8-rerank semantic search over AST-bounded chunks (feature: vector).".to_string(),
+                description: "Use when you know what code does but not its name: semantic search over code chunks.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -489,7 +504,7 @@ impl McpHandler {
             },
             ToolDefinition {
                 name: "weave_check_freshness".to_string(),
-                description: "Reconciles the indexed graph against the live working tree (behind HEAD, uncommitted edits, or fresh) before you trust other tools' answers.".to_string(),
+                description: "Use when answers look stale: compares the index with HEAD and the working tree.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {}
@@ -497,19 +512,20 @@ impl McpHandler {
             },
             ToolDefinition {
                 name: "weave_explore".to_string(),
-                description: "Composes the repo map, file API, call trace, impact radius, and an exact source excerpt behind one token budget (P10.2) — one additional orientation tool, not a replacement for the four narrow ones.".to_string(),
+                description: "Use for one-call orientation on a symbol: file API, call trace, impact radius and its source, under one token budget.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "symbol": { "type": "string", "description": "Symbol to orient around; omit for a module-level repo overview" },
-                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling: sheds the source excerpt, then the call trace, then the impact radius before reporting the actual resident size" }
+                        "focus": { "type": "string", "enum": ["interface", "behavior"], "description": "behavior keeps the source excerpt longest under a tight budget; interface (default) sheds it first" },
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; sheds sections and reports the actual resident size" }
                     }
                 }),
             },
             #[cfg(feature = "fts")]
             ToolDefinition {
                 name: "weave_find_all".to_string(),
-                description: "Exhaustive, deterministic text search over every indexed symbol's body/doc comment, grouped by enclosing symbol (feature: fts) — never a ranked top-N.".to_string(),
+                description: "Use when you need every occurrence, not the top few: exhaustive text search over symbol bodies and doc comments.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -517,7 +533,8 @@ impl McpHandler {
                         "path": { "type": "string", "description": "Only symbols whose path starts with this prefix" },
                         "language": { "type": "string", "description": "Only symbols in a file of this language, e.g. \"rust\"" },
                         "kind": { "type": "string", "description": "Only symbols of this exact kind, e.g. \"function\"" },
-                        "limit": { "type": "integer", "description": "Max hits to render (default: 50); the full exhaustive count is always reported" },
+                        "limit": { "type": "integer", "description": "Max hits to render (default: 50); the full count is always reported" },
+                        "offset": { "type": "integer", "description": "Matches to skip; use the offset named in the 'and N more' line" },
                         "max_tokens": { "type": "integer", "description": "Token-estimate ceiling on the rendered list" }
                     },
                     "required": ["pattern"]
@@ -525,7 +542,7 @@ impl McpHandler {
             },
             ToolDefinition {
                 name: "weave_verify".to_string(),
-                description: "Checks one file for phantom symbols (calls/references with no matching indexed symbol) before you present an edit — the fast, storage-only slice of `weave verify`.".to_string(),
+                description: "Use after editing a file: flags calls and references to symbols that don't exist in the index.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -799,7 +816,11 @@ impl McpHandler {
             &*self.storage.borrow(),
             &csr,
             repo_root,
-            ExploreArgs { symbol, max_tokens },
+            ExploreArgs {
+                symbol,
+                max_tokens,
+                focus: ExploreFocus::parse(args.get("focus").and_then(|v| v.as_str())),
+            },
             mask,
         );
         as_tool_result(res.text)
@@ -845,6 +866,10 @@ impl McpHandler {
                 kind,
                 limit,
                 max_tokens,
+                offset: args
+                    .get("offset")
+                    .and_then(|v| v.as_u64())
+                    .map_or(0, |d| d as usize),
             },
             mask,
         );
@@ -956,7 +981,11 @@ impl McpHandler {
         let res = weave_impact_radius(
             &*self.storage.borrow(),
             &csr,
-            ImpactRadiusArgs { symbol, max_tokens },
+            ImpactRadiusArgs {
+                symbol,
+                max_tokens,
+                direction: ImpactDirection::parse(args.get("direction").and_then(|v| v.as_str())),
+            },
             mask,
         );
         as_tool_result(res.text)

@@ -46,22 +46,52 @@ pub fn weave_file_api(
     FileApiResult { cards }
 }
 
-/// Renders the cards as text under an optional token budget.
-/// With no budget this is byte-identical to the handler's own rendering
-/// has always been. Shedding tiers on overflow (level-of-detail applied
-/// to the query surface): full wiring cards → per-file symbol names →
-/// per-file counts — each tier shrinks the response, never invents detail.
-pub fn render_cards(cards: &[WiringCard], max_tokens: Option<usize>) -> String {
-    let full = |cards: &[WiringCard]| {
-        let mut out = String::new();
-        for card in cards {
-            out.push_str(&format!("{}:\n", card.path));
-            for sym in &card.symbols {
-                out.push_str(&format!("  {} [{}] {}\n", sym.symbol, sym.kind, sym.span));
+/// Body-less declarations (structs, consts, type aliases) carry their
+/// whole collapsed source as `signature`; capping keeps one wide node
+/// from dominating a card.
+const SIGNATURE_CHARS: usize = 160;
+
+fn capped_signature(signature: &str) -> String {
+    let mut chars = signature.chars();
+    let head: String = chars.by_ref().take(SIGNATURE_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn card_lines(cards: &[WiringCard], with_signature: bool) -> String {
+    let mut out = String::new();
+    for card in cards {
+        out.push_str(&format!("{}:\n", card.path));
+        for sym in &card.symbols {
+            let line = format!("  {} [{}] {}", sym.symbol, sym.kind, sym.span);
+            if with_signature && !sym.signature.is_empty() {
+                out.push_str(&format!("{line}  {}\n", capped_signature(&sym.signature)));
+            } else {
+                out.push_str(&format!("{line}\n"));
             }
         }
-        out
+    }
+    out
+}
+
+/// Renders the cards as text under an optional token budget. Shedding
+/// tiers on overflow: signed cards → spans without signatures → per-file
+/// symbol names → per-file counts. Each tier only drops detail.
+pub fn render_cards(cards: &[WiringCard], max_tokens: Option<usize>) -> String {
+    let signed = card_lines(cards, true);
+    let Some(max) = max_tokens else {
+        return signed;
     };
+    if crate::tools::estimate_tokens(&signed) <= max {
+        return signed;
+    }
+    let spans = card_lines(cards, false);
+    if crate::tools::estimate_tokens(&spans) <= max {
+        return spans;
+    }
     let names = |cards: &[WiringCard]| {
         cards
             .iter()
@@ -78,12 +108,6 @@ pub fn render_cards(cards: &[WiringCard], max_tokens: Option<usize>) -> String {
             .collect::<String>()
     };
 
-    let Some(max) = max_tokens else {
-        return full(cards);
-    };
-    if crate::tools::estimate_tokens(&full(cards)) <= max {
-        return full(cards);
-    }
     if crate::tools::estimate_tokens(&names(cards)) <= max {
         return names(cards);
     }

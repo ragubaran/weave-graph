@@ -101,6 +101,82 @@ fn handle_initialize() {
     let result = res.result.unwrap();
     assert_eq!(result["serverInfo"]["name"], "weave");
     assert_eq!(result["protocolVersion"], "2025-06-18");
+    let instructions = result["instructions"].as_str().unwrap();
+    for tool in [
+        "weave_file_api",
+        "weave_impact_radius",
+        "weave_trace_calls",
+        "weave_explore",
+        "weave_repo_map",
+        "weave_verify",
+        "weave_check_freshness",
+    ] {
+        assert!(
+            instructions.contains(tool),
+            "{tool} missing: {instructions}"
+        );
+    }
+    assert!(
+        !instructions.contains(env!("CARGO_PKG_VERSION")),
+        "static text keeps the client prompt cache valid"
+    );
+}
+
+#[test]
+fn new_tool_arguments_are_parsed_from_the_call() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    let call = |name: &str, arguments: serde_json::Value| {
+        let msg = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments }
+        })
+        .to_string();
+        handler.handle_message(&msg).unwrap().result.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    let impact = call("weave_impact_radius", json!({"symbol": "run"}));
+    assert!(
+        impact.contains("impact_radius: run (0 symbols affected)"),
+        "callers is the default: {impact}"
+    );
+    let callees = call(
+        "weave_impact_radius",
+        json!({"symbol": "run", "direction": "callees"}),
+    );
+    assert!(
+        callees.contains("impact_radius: run [callees]"),
+        "{callees}"
+    );
+    let both = call(
+        "weave_impact_radius",
+        json!({"symbol": "run", "direction": "both"}),
+    );
+    assert!(both.contains("[callers+callees]"), "{both}");
+    let explore = call(
+        "weave_explore",
+        json!({"symbol": "run", "focus": "behavior"}),
+    );
+    assert!(explore.contains("file API"), "{explore}");
+    let cards = call("weave_file_api", json!({"paths": ["src/lib.rs"]}));
+    assert!(cards.contains("run [function] L1-10  fn run()"), "{cards}");
+}
+
+#[test]
+fn tool_definitions_carry_no_internal_milestone_codes() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let listing = handler
+        .handle_message(&msg)
+        .unwrap()
+        .result
+        .unwrap()
+        .to_string();
+    for code in ["(P10.", "(P1", "M3.", "docs/"] {
+        assert!(!listing.contains(code), "{code} leaked into tools/list");
+    }
 }
 
 #[test]

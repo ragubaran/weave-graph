@@ -58,6 +58,28 @@ pub struct ImpactRadiusArgs<'a> {
     /// Token-estimate ceiling: sheds to a file-level, then
     /// module-level summary on a synthetic hub's large blast radius.
     pub max_tokens: Option<usize>,
+    pub direction: ImpactDirection,
+}
+
+/// Which way `weave_impact_radius` walks the call graph. `Callers` is the
+/// default because "impact" means what breaks when the symbol changes,
+/// matching `weave blast`; `Callees` is what the symbol depends on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImpactDirection {
+    Callees,
+    #[default]
+    Callers,
+    Both,
+}
+
+impl ImpactDirection {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("callees") => Self::Callees,
+            Some("both") => Self::Both,
+            _ => Self::Callers,
+        }
+    }
 }
 
 /// Arguments for `weave_search_semantic` (CORE-03/SEC-04, feature `vector`).
@@ -80,6 +102,26 @@ pub struct ExploreArgs<'a> {
     /// trace, then the impact radius (in that order) before giving up
     /// and reporting the actual resident size over budget.
     pub max_tokens: Option<usize>,
+    pub focus: ExploreFocus,
+}
+
+/// What `weave_explore` protects under a tight budget. Interface answers
+/// survive on signatures alone; behavior answers need the function body,
+/// so `Behavior` sheds the graph sections before the source excerpt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExploreFocus {
+    #[default]
+    Interface,
+    Behavior,
+}
+
+impl ExploreFocus {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("behavior") => Self::Behavior,
+            _ => Self::Interface,
+        }
+    }
 }
 
 /// Output of `weave_explore`.
@@ -107,6 +149,9 @@ pub struct FindAllArgs<'a> {
     /// full exhaustive count even when the rendered list is shorter.
     pub limit: usize,
     pub max_tokens: Option<usize>,
+    /// Matches to skip, so a follow-up call fetches only rows the agent
+    /// hasn't seen instead of re-receiving the first page.
+    pub offset: usize,
 }
 
 /// Output of `weave_find_all`.

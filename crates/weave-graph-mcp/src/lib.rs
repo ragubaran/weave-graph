@@ -44,8 +44,9 @@ pub use search_semantic::weave_search_semantic;
 #[cfg(feature = "vector")]
 pub use tools::SemanticSearchArgs;
 pub use tools::{
-    ExploreArgs, ExploreResult, FileApiArgs, FileApiResult, ImpactRadiusArgs, ImpactRadiusResult,
-    RepoMapArgs, RepoMapResult, SymbolEntry, TraceCallsArgs, TraceCallsResult, WiringCard,
+    ExploreArgs, ExploreFocus, ExploreResult, FileApiArgs, FileApiResult, ImpactDirection,
+    ImpactRadiusArgs, ImpactRadiusResult, RepoMapArgs, RepoMapResult, SymbolEntry, TraceCallsArgs,
+    TraceCallsResult, WiringCard,
 };
 #[cfg(feature = "fts")]
 pub use tools::{FindAllArgs, FindAllResult};

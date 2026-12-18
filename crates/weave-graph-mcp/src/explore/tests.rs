@@ -1,5 +1,5 @@
 use super::*;
-use crate::tools::ExploreArgs;
+use crate::tools::{ExploreArgs, ExploreFocus, estimate_tokens};
 use weave_graph_core::{Edge, Node};
 use weave_graph_store_sqlite::SqliteStorage;
 
@@ -39,6 +39,7 @@ fn no_symbol_falls_back_to_a_repo_overview() {
         ExploreArgs {
             symbol: None,
             max_tokens: None,
+            focus: ExploreFocus::Interface,
         },
         None,
     );
@@ -57,6 +58,7 @@ fn unknown_symbol_returns_not_found() {
         ExploreArgs {
             symbol: Some("nope"),
             max_tokens: None,
+            focus: ExploreFocus::Interface,
         },
         None,
     );
@@ -78,6 +80,7 @@ fn composes_file_api_trace_and_impact_for_a_known_symbol() {
         ExploreArgs {
             symbol: Some("root"),
             max_tokens: None,
+            focus: ExploreFocus::Interface,
         },
         None,
     );
@@ -113,6 +116,7 @@ fn reads_a_real_source_excerpt_when_a_repo_root_is_given() {
         ExploreArgs {
             symbol: Some("root"),
             max_tokens: None,
+            focus: ExploreFocus::Interface,
         },
         None,
     );
@@ -144,6 +148,7 @@ fn a_small_budget_sheds_the_excerpt_before_the_call_trace_and_impact_radius() {
         ExploreArgs {
             symbol: Some("root"),
             max_tokens: Some(1),
+            focus: ExploreFocus::Interface,
         },
         None,
     );
@@ -155,6 +160,40 @@ fn a_small_budget_sheds_the_excerpt_before_the_call_trace_and_impact_radius() {
     );
     assert!(result.text.contains("resident_tokens"), "{}", result.text);
     assert!(result.text.contains("budget: 1"), "{}", result.text);
+}
+
+#[test]
+fn behavior_focus_sheds_graph_sections_before_the_excerpt() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("root.rs"),
+        "// line 1\nfn root() {\n    callee();\n}\n",
+    )
+    .unwrap();
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let a = storage.upsert_node(&node("root", "root.rs")).unwrap();
+    let b = storage.upsert_node(&node("callee", "callee.rs")).unwrap();
+    storage.upsert_edge(&edge(a, b)).unwrap();
+    let csr = CsrGraph::load(&storage).unwrap();
+    let run = |focus, max_tokens| {
+        let args = ExploreArgs {
+            symbol: Some("root"),
+            max_tokens,
+            focus,
+        };
+        weave_explore(&storage, &csr, Some(dir.path()), args, None).text
+    };
+
+    // One token under the unbudgeted size forces exactly one section out;
+    // the trailing "[explore] resident_tokens: N" line is three words.
+    let budget = estimate_tokens(&run(ExploreFocus::Interface, None)) - 3 - 1;
+    let interface = run(ExploreFocus::Interface, Some(budget));
+    assert!(!interface.contains("fn root() {"), "{interface}");
+    assert!(interface.contains("0 symbols affected"), "{interface}");
+
+    let behavior = run(ExploreFocus::Behavior, Some(budget));
+    assert!(behavior.contains("fn root() {"), "{behavior}");
+    assert!(!behavior.contains("0 symbols affected"), "{behavior}");
 }
 
 #[test]
@@ -182,6 +221,7 @@ fn mask_is_applied_before_resolution_like_impact_radius() {
         ExploreArgs {
             symbol: Some("root"),
             max_tokens: None,
+            focus: ExploreFocus::Interface,
         },
         Some(mask),
     );

@@ -123,13 +123,21 @@ fn render_cards_sheds_to_names_then_counts_on_overflow() {
             .collect(),
     };
 
-    // No budget: byte-identical legacy rendering.
+    // No budget: every span plus its signature.
     let full = render_cards(std::slice::from_ref(&card), None);
-    assert!(full.contains("  fn_symbol_00 [function] L1-2"));
+    assert!(full.contains("  fn_symbol_00 [function] L1-2  fn fn_symbol_0(a: u32"));
 
     // Comfortable budget keeps the full cards.
     let roomy = render_cards(std::slice::from_ref(&card), Some(1000));
     assert_eq!(full, roomy);
+
+    // Middle budget drops signatures but keeps every span.
+    let spans = render_cards(std::slice::from_ref(&card), Some(100));
+    assert!(
+        spans.contains("  fn_symbol_29 [function] L1-2\n"),
+        "{spans}"
+    );
+    assert!(!spans.contains("(a: u32"), "signatures shed: {spans}");
 
     // Tight budget sheds to per-file symbol names.
     let shed = render_cards(std::slice::from_ref(&card), Some(35));
@@ -140,4 +148,32 @@ fn render_cards_sheds_to_names_then_counts_on_overflow() {
     // Still over → per-file counts.
     let counts = render_cards(std::slice::from_ref(&card), Some(8));
     assert_eq!(counts, "big.rs: 30 symbols\n", "{counts}");
+}
+
+fn single_card(signature: String) -> WiringCard {
+    WiringCard {
+        path: "a.rs".into(),
+        symbols: vec![SymbolEntry {
+            kind: "struct".into(),
+            symbol: "Wide".into(),
+            span: "L1-90".into(),
+            signature,
+        }],
+    }
+}
+
+#[test]
+fn long_signatures_are_capped_with_an_ellipsis() {
+    let long = format!("struct Wide {{ {} }}", "field: u32, ".repeat(40));
+    let text = render_cards(&[single_card(long)], None);
+    let rendered = text.lines().nth(1).unwrap();
+    let signature = rendered.split("  ").nth(2).unwrap();
+    assert!(signature.ends_with('…'), "{rendered}");
+    assert_eq!(signature.chars().count(), SIGNATURE_CHARS + 1);
+}
+
+#[test]
+fn empty_signature_renders_the_bare_span_line() {
+    let text = render_cards(&[single_card(String::new())], None);
+    assert_eq!(text, "a.rs:\n  Wide [struct] L1-90\n");
 }

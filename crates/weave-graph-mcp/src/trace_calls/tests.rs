@@ -203,6 +203,56 @@ fn trace_calls_terminates_on_cycle() {
 // ─── token-budgeted chain truncation ─────────────────────────
 
 #[test]
+fn over_budget_groups_hops_by_file_before_truncating() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let mk = |symbol: &str, path: &str| Node {
+        id: 0,
+        repo_id: "r".into(),
+        path: path.into(),
+        symbol: symbol.into(),
+        kind: "function".into(),
+        line_start: 7,
+        line_end: 8,
+        signature: String::new(),
+    };
+    let root = storage.upsert_node(&mk("root", "hub.rs")).unwrap();
+    for i in 0..10 {
+        let leaf = storage
+            .upsert_node(&mk(&format!("leaf{i}"), "same.rs"))
+            .unwrap();
+        storage
+            .upsert_edge(&weave_graph_core::Edge {
+                id: 0,
+                source_id: root,
+                target_id: leaf,
+                kind: "CALLS_EXACT".into(),
+                weight: 1.0,
+                extractor: None,
+                resolution_kind: None,
+            })
+            .unwrap();
+    }
+    let csr = CsrGraph::load(&storage).unwrap();
+    let args = |max_tokens| TraceCallsArgs {
+        symbol: "root",
+        depth: 1,
+        max_tokens,
+        precise_only: false,
+    };
+
+    // Line form: 6 header words + 3 per hop = 36; grouped: 6 + 1 + 10 = 17.
+    let full = weave_trace_calls(&storage, &csr, args(None), None).text;
+    assert!(full.contains("→ leaf0 (same.rs:7)"), "{full}");
+    let grouped = weave_trace_calls(&storage, &csr, args(Some(20)), None).text;
+    assert!(
+        grouped.contains("    same.rs: leaf0:7, leaf1:7"),
+        "{grouped}"
+    );
+    assert!(grouped.contains("leaf9:7"), "no hop lost: {grouped}");
+    assert!(!grouped.contains("… and"), "{grouped}");
+}
+
+#[test]
 fn small_max_tokens_truncates_chains_with_explicit_counts() {
     let mut storage = SqliteStorage::open_in_memory().unwrap();
     // A hub with a long outgoing chain from `root`.
@@ -271,6 +321,10 @@ fn small_max_tokens_truncates_chains_with_explicit_counts() {
         "totals never go silent: {}",
         shed.text
     );
+
+    // Grouping can't help here (every leaf has its own file), so the
+    // budget still forces truncation.
+    assert!(!shed.text.contains('→'), "grouped tier: {}", shed.text);
 
     // No budget: full chain, byte-identical legacy format.
     let full = weave_trace_calls(
