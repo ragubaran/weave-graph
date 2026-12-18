@@ -443,3 +443,22 @@ For each of the last 15 non-merge commits touching `crates/` in this repository'
 Per-commit reduction ranged from 29% to 93%. The one commit that fell back to file-level still satisfied hunk ≤ file (both runs reported "file"), so the size invariant held on every sampled commit, not just the ones that reached hunk mode.
 
 **Limitations**: 15 commits from one repository's history, one evaluator run (no repeats, unlike §9); "hunk ≤ file" is a structural invariant checked here, not an accuracy claim about which symbols are truly impacted.
+
+### 10.6 Agent-Adoption Protocol (P18.17) — Built, Not Run
+
+```bash
+export ANTHROPIC_API_KEY=...
+weave index --path <repo>
+scripts/eval_agent_adoption.py --repo <repo> --model <model-id> --dry-run   # review first, no cost
+scripts/eval_agent_adoption.py --repo <repo> --model <model-id> --yes      # real, billed calls
+```
+
+`scripts/eval_agent_adoption.py` runs a small fixed set of real coding tasks twice against a real model — once with the weave MCP tools available, once with only a plain `read_file` tool — over several repeats, and reports pass rate, median API-reported input tokens, median tool calls, and the weave-tool share, per task and variant.
+
+This evaluation was **not run**: every call it makes is a real, billed request to the Anthropic API, and the user explicitly chose to have the script built and reviewed rather than executed. What was verified at zero cost:
+
+- The script's own `WeaveMcp` client was run for real against `weave serve --mcp` on an indexed checkout of this repository: it discovered all 10 tools the `team` build exposes and correctly called `weave_file_api` and `weave_trace_calls`.
+- The three worked-example tasks' expected answers were checked against real tool output from that same run (not merely asserted): the `edge_confidence` signature task matched verbatim; the original caller-lookup task was replaced after discovering, live, that `weave_trace_calls` only surfaced a same-crate test caller of `touched_by_ranges` and missed its real cross-crate caller in `blast.rs` — a third genuine call-graph gap, alongside the ones in §10.2 and §10.3, not fixed here. The replacement task (`strip_markers` → `doc_summary_above`, a same-file call) resolves cleanly.
+- `--dry-run` prints the task list and a worst-case API-call count with no network access, so a maintainer can review exactly what would run and roughly what it would cost before spending anything.
+
+**Limitations**: a worked example of three tasks against this repository, not a general benchmark; "pass" is a literal substring match against an author-asserted expected answer, not independently re-derived (the other P18 evaluations use independent ground truth — this one is inherently about the model's behavior, which has no independent ground truth to check against); never run in CI, by design.

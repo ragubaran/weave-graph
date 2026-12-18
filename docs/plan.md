@@ -149,7 +149,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 15** | Pluggable Code Hygiene Scorer | `hygiene` (standalone opt-in) | Zero-dependency AST + 40-dim SimHash hygiene analyzer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) | **Delivered (`v1.0.1`)** |
 | **Phase 16** | Long-Tail Language Fallback Tier | Base (`core`) | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
 | **Phase 17** | Deterministic Security for AI-Generated Code | Base + `pr-review` / `policy-lint` | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
-| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Base (`core`) | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **In Progress** |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Base (`core`) | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **Delivered** |
 
 ---
 
@@ -236,7 +236,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 - **Business Goal**: Prevent autonomous coding agents from bypassing repository guardrails, leaking credentials, or introducing unsafe/panicking production code.
 - **Functional Scope**: `guardrail_modified_finding` (`Severity::Blocker` in `weave pr-review` whenever `.weave/contracts.yml`, `.weave/policy.yaml`, or `.weave/config.toml` is modified) plus deterministic `weave verify` audits (`[ai.invariants]`): undocumented `unsafe` blocks, library panic macros (`unwrap`/`expect`/`panic!`), `#[allow(...)]` lint suppressions, doc-file/date citations in code comments, and hardcoded secret patterns.
 
-### Phase 18 — Agent Token Efficiency & Precise Blast Radius *(In Progress)*
+### Phase 18 — Agent Token Efficiency & Precise Blast Radius *(Delivered)*
 - **Business Goal**: Cut the tokens and round trips an AI agent spends per code question, and make PR blast-radius reports smaller and more accurate. No savings figure is published until a per-request harness measures it.
 - **Functional Scope**:
   - **MCP surface**:
@@ -256,7 +256,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
   - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
   - **CI**: PRs to `develop` run CI, superseded PR runs are cancelled, docs-only PRs skip the jobs, and a `pr-review` job posts the blast-radius review on this repo's own PRs; the markdown report lists at most 50 findings.
   - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). Two genuine gaps were found and reported, not fixed: the phantom check misses some near-miss/nonexistent names, and the call graph sometimes resolves only one of several same-file callers of a shared helper.
-  - **Planned**: a manual, billed agent-adoption protocol (P18.17) — needs live model calls, so it stays out of CI and hasn't been run.
+  - **Built, not run**: `scripts/eval_agent_adoption.py` (P18.17), a manual, billed agent-adoption protocol. Its MCP plumbing was verified live at zero cost; running the actual model comparison needs live, billed calls, so it stays out of CI and is deferred by choice. Details in [`performancev1.md`](performancev1.md) §10.6.
 
 ---
 
