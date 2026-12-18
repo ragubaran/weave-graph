@@ -25,6 +25,7 @@ mod tools;
 mod trace_calls;
 mod transport;
 mod verify;
+mod working_tree;
 
 pub use error::McpError;
 pub use explore::weave_explore;
@@ -46,10 +47,11 @@ pub use tools::SemanticSearchArgs;
 pub use tools::{
     ExploreArgs, ExploreFocus, ExploreResult, FileApiArgs, FileApiResult, ImpactDirection,
     ImpactRadiusArgs, ImpactRadiusResult, RepoMapArgs, RepoMapResult, SymbolEntry, TraceCallsArgs,
-    TraceCallsResult, WiringCard,
+    TraceCallsResult, WiringCard, WorkingTreeArgs, WorkingTreeResult, estimate_tokens,
 };
 #[cfg(feature = "fts")]
 pub use tools::{FindAllArgs, FindAllResult};
 pub use trace_calls::weave_trace_calls;
 pub use transport::{HttpTransport, McpTransport, StdioTransport, validate_loopback_bind};
 pub use verify::{VerifyArgs, weave_verify};
+pub use working_tree::weave_working_tree_impact;

@@ -167,11 +167,20 @@ fn behavior_focus_sheds_graph_sections_before_the_excerpt() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("root.rs"),
-        "// line 1\nfn root() {\n    callee();\n}\n",
+        format!(
+            "// line 1\nfn root() {{\n{}}}\n",
+            "    callee(first_argument, second_argument);\n".repeat(9)
+        ),
     )
     .unwrap();
     let mut storage = SqliteStorage::open_in_memory().unwrap();
-    let a = storage.upsert_node(&node("root", "root.rs")).unwrap();
+    // The excerpt must be longer than the "(omitted ...)" marker that
+    // replaces it, or shedding it would grow the output.
+    let root = Node {
+        line_end: 11,
+        ..node("root", "root.rs")
+    };
+    let a = storage.upsert_node(&root).unwrap();
     let b = storage.upsert_node(&node("callee", "callee.rs")).unwrap();
     storage.upsert_edge(&edge(a, b)).unwrap();
     let csr = CsrGraph::load(&storage).unwrap();
@@ -184,9 +193,11 @@ fn behavior_focus_sheds_graph_sections_before_the_excerpt() {
         weave_explore(&storage, &csr, Some(dir.path()), args, None).text
     };
 
-    // One token under the unbudgeted size forces exactly one section out;
-    // the trailing "[explore] resident_tokens: N" line is three words.
-    let budget = estimate_tokens(&run(ExploreFocus::Interface, None)) - 3 - 1;
+    // One token under the rendered sections forces exactly one section
+    // out; the trailing resident-size line isn't part of the budget check.
+    let unbudgeted = run(ExploreFocus::Interface, None);
+    let sections = unbudgeted.rsplit_once("\n\n[explore]").unwrap().0;
+    let budget = estimate_tokens(sections) - 1;
     let interface = run(ExploreFocus::Interface, Some(budget));
     assert!(!interface.contains("fn root() {"), "{interface}");
     assert!(interface.contains("0 symbols affected"), "{interface}");

@@ -174,8 +174,8 @@ fn render_result(
             text: render(hi, true),
         };
     }
-    // ponytail: binary search assumes size grows with the hop count; the
-    // vanishing "and N more" marker breaks that only at a chain's very end.
+    // Binary search assumes size grows with the hop count; the "and N more"
+    // marker vanishing only at a chain's very end is the one exception.
     while lo + 1 < hi {
         let mid = lo + (hi - lo) / 2;
         if fits(&render(mid, true)) {

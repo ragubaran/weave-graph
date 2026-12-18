@@ -311,7 +311,7 @@ fn small_max_tokens_groups_a_hub_by_file_before_summarizing() {
             &csr,
             ImpactRadiusArgs {
                 symbol: "root",
-                max_tokens: Some(max_tokens),
+                max_tokens,
                 direction: ImpactDirection::Callees,
             },
             None,
@@ -319,8 +319,10 @@ fn small_max_tokens_groups_a_hub_by_file_before_summarizing() {
         .text
     };
 
-    // The same 20 symbols, each path printed once: nothing is lost.
-    let grouped = run(40);
+    // One token under the line form forces the lossless grouped tier: the
+    // same 20 symbols with each path printed once.
+    let full_size = crate::tools::estimate_tokens(&run(None));
+    let grouped = run(Some(full_size - 1));
     assert!(
         grouped.contains("  leafmod0.rs: leaf0:1, leaf1:1"),
         "{grouped}"
@@ -328,10 +330,14 @@ fn small_max_tokens_groups_a_hub_by_file_before_summarizing() {
     assert!(!grouped.contains("leaf0 (leafmod0.rs:1)"), "{grouped}");
     assert!(grouped.contains("100 symbols affected"), "{grouped}");
     assert!(grouped.contains("... and 80 more"), "{grouped}");
-    assert!(crate::tools::estimate_tokens(&grouped) <= 40, "{grouped}");
+    assert!(
+        crate::tools::estimate_tokens(&grouped) < full_size,
+        "{grouped}"
+    );
 
-    // Below the grouped size it falls through to a summary tier.
-    let summary = run(30);
+    // One token under the grouped size falls through to a summary tier.
+    let grouped_size = crate::tools::estimate_tokens(&grouped);
+    let summary = run(Some(grouped_size - 1));
     assert!(
         summary.contains("shed to"),
         "tier marker present: {summary}"

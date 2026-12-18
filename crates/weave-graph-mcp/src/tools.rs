@@ -31,6 +31,10 @@ impl Default for RepoMapArgs {
 /// Arguments for `weave_file_api`.
 pub struct FileApiArgs<'a> {
     pub paths: &'a [&'a str],
+    /// Repo root to read comment summaries from. `Some` attaches the first
+    /// sentence of each symbol's doc comment (reads the file at query
+    /// time); `None` leaves every `doc` empty and touches no file.
+    pub docs_root: Option<&'a std::path::Path>,
     /// Token-estimate ceiling: sheds detail in tiers (full wiring
     /// cards → per-file symbol names → per-file counts) instead of
     /// returning an unbounded blob. `None` = today's behavior.
@@ -80,6 +84,19 @@ impl ImpactDirection {
             _ => Self::Callers,
         }
     }
+}
+
+/// Arguments for `weave_working_tree_impact`.
+pub struct WorkingTreeArgs {
+    pub direction: ImpactDirection,
+    /// Token-estimate ceiling: sheds the dependents list to per-file
+    /// counts, then to a single count.
+    pub max_tokens: Option<usize>,
+}
+
+/// Output of `weave_working_tree_impact`.
+pub struct WorkingTreeResult {
+    pub text: String,
 }
 
 /// Arguments for `weave_search_semantic` (CORE-03/SEC-04, feature `vector`).
@@ -161,12 +178,12 @@ pub struct FindAllResult {
     pub total_matches: usize,
 }
 
-/// Word-count token estimate: a whitespace-split count — the same
-/// class of estimate the project's own token-reduction claims already
-/// rely on elsewhere. Deliberately NOT a real tokenizer and never claimed
-/// to be one; it only needs to bound output size roughly.
-pub(crate) fn estimate_tokens(text: &str) -> usize {
-    text.split_whitespace().count()
+/// Upper-bound token estimate behind every `max_tokens` budget: one token
+/// per 2.5 bytes plus one per line. Measured against `cl100k`/`o200k` it
+/// never undercounted (the CLI token harness asserts this on every run),
+/// so a budget is never exceeded in real tokens; the cost is overshedding.
+pub fn estimate_tokens(text: &str) -> usize {
+    (2 * text.len()).div_ceil(5) + text.lines().count()
 }
 
 /// A rendered response fits its budget (or there is no budget).
@@ -185,6 +202,9 @@ pub struct SymbolEntry {
     /// `L{start}-{end}` format, e.g. `L10-25`.
     pub span: String,
     pub signature: String,
+    /// First sentence of the doc comment, or empty when none was requested
+    /// or found.
+    pub doc: String,
 }
 
 impl SymbolEntry {
@@ -194,6 +214,7 @@ impl SymbolEntry {
             symbol: n.symbol.clone(),
             span: format!("L{}-{}", n.line_start, n.line_end),
             signature: n.signature.clone(),
+            doc: String::new(),
         }
     }
 }

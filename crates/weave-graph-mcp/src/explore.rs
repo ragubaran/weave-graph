@@ -163,6 +163,7 @@ pub fn weave_explore(
         storage,
         FileApiArgs {
             paths: &[target.path.as_str()],
+            docs_root: None,
             max_tokens: None,
         },
         mask,

@@ -240,10 +240,11 @@ fn over_budget_groups_hops_by_file_before_truncating() {
         precise_only: false,
     };
 
-    // Line form: 6 header words + 3 per hop = 36; grouped: 6 + 1 + 10 = 17.
+    // One token under the line form forces the grouped tier.
     let full = weave_trace_calls(&storage, &csr, args(None), None).text;
     assert!(full.contains("→ leaf0 (same.rs:7)"), "{full}");
-    let grouped = weave_trace_calls(&storage, &csr, args(Some(20)), None).text;
+    let budget = crate::tools::estimate_tokens(&full) - 1;
+    let grouped = weave_trace_calls(&storage, &csr, args(Some(budget)), None).text;
     assert!(
         grouped.contains("    same.rs: leaf0:7, leaf1:7"),
         "{grouped}"
@@ -301,13 +302,13 @@ fn small_max_tokens_truncates_chains_with_explicit_counts() {
         TraceCallsArgs {
             symbol: "root",
             depth: 1,
-            max_tokens: Some(20),
+            max_tokens: Some(60),
             precise_only: false,
         },
         None,
     );
     assert!(
-        crate::tools::estimate_tokens(&shed.text) <= 20,
+        crate::tools::estimate_tokens(&shed.text) <= 60,
         "{}",
         shed.text
     );
