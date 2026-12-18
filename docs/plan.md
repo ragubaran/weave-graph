@@ -2,7 +2,7 @@
 
 > **Document Role**: Authoritative Business & Functional Product Specification (Lead Business Analyst)  
 > **Current Production Baseline**: Release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)  
-> **Companion Engineering Roadmap**: [`docs/impl.md`](impl.md) (Phase 1–17 milestone tracker & verification evidence)  
+> **Companion Engineering Roadmap**: [`docs/impl.md`](impl.md) (Phase 1–19 milestone tracker & verification evidence)  
 > **Empirical Performance Baseline**: [`docs/performancev1.md`](performancev1.md) · **Open / Deferred Register**: [`docs/issues.md`](issues.md)
 
 ---
@@ -126,7 +126,7 @@ Declarative governance files (evaluated when `policy-lint` / `federation` are co
 
 ---
 
-## 5. Portfolio Capability Matrix (`Phases 1–18`)
+## 5. Portfolio Capability Matrix (`Phases 1–19`)
 
 Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl.md`](impl.md):
 
@@ -150,6 +150,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 16** | Long-Tail Language Fallback Tier | Base (`core`) | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
 | **Phase 17** | Deterministic Security for AI-Generated Code | Base + `pr-review` / `policy-lint` | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
 | **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Base (`core`) | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **Delivered** |
+| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Base (`core`) + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that reports only real misses as failures, smaller indexes on repositories with large data files, honestly measured and gated release archives, and agent skill files for weave's own workflows | **Planned** |
 
 ---
 
@@ -255,8 +256,28 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
   - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8) and a multi-repo federation benchmark on eight separately indexed microservices (`scripts/bench_federation.sh`; §9).
   - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
   - **CI**: PRs to `develop` run CI, superseded PR runs are cancelled, docs-only PRs skip the jobs, and a `pr-review` job posts the blast-radius review on this repo's own PRs; the markdown report lists at most 50 findings.
-  - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). Two genuine gaps were found and reported, not fixed: the phantom check misses some near-miss/nonexistent names, and the call graph sometimes resolves only one of several same-file callers of a shared helper.
+  - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). The gaps they found were root-caused in Phase 19: Rust calls inside macro arguments (`format!`, `assert!`, `assert_eq!`) are never recorded, which explains both phantom-check misses and every test-selection miss (an earlier "same-file multi-caller" diagnosis was wrong), and Rust imports from sibling workspace crates are treated as external.
   - **Built, not run**: `scripts/eval_agent_adoption.py` (P18.17), a manual, billed agent-adoption protocol. Its MCP plumbing was verified live at zero cost; running the actual model comparison needs live, billed calls, so it stays out of CI and is deferred by choice. Details in [`performancev1.md`](performancev1.md) §10.6.
+
+### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(Planned)*
+- **Business Goal**: Fix the measured accuracy and footprint gaps behind Phase 18's evaluations before building more on the graph, and give agents ready-made workflows for weave's own tools. No improvement is claimed until the Phase 18 evaluations are re-run after the change.
+- **Functional Scope**:
+  - **Call-graph accuracy**:
+    - Rust imports from sibling workspace crates resolve as internal, so blast radius crosses crate boundaries for imported symbols.
+    - Calls inside macro arguments are recorded, labeled heuristic.
+    - The phantom-symbol check returns `incomplete`, not `fail`, for names it cannot judge (member calls without type information, standard-library and declared-dependency imports), and its message states only what is actually checked.
+  - **Index footprint**:
+    - A length bound on stored signatures.
+    - A byte bound on FTS bodies, and no FTS body for keys in data files (JSON, YAML, TOML, properties).
+    - Compaction of the staged rebuild before it is published, if its measured time cost is accepted.
+    - The generated `coverage.json` is no longer tracked.
+  - **Release artifacts**:
+    - CI measures and gates the exact configurations that ship (Cargo defaults on) against the `< 50 MiB` extended target, and every size claim names its artifact.
+    - Signed build provenance for release archives.
+    - Per-language grammar features, pending a product decision on default contents.
+  - **Agent workflow skills** (ideas from a prior-art review of an agent-skills repository): skill files for explore, change, review and verify that branch on `weave verify`'s `pass`/`fail`/`incomplete` exit codes and name the edition they need, checked by a test against the real CLI; a listing of what a file can call before an agent writes the call; an untested-change finding in `weave pr-review`. Solver-backed refactor-equivalence proofs were considered and not adopted.
+  - **Performance investigations**: real-repository memory against Core Invariant 4 (`kubernetes` exceeds 80 MiB at 211,159 symbols while the synthetic 500k gate passes), and the `callers` vs. `callees` latency asymmetry on `torvalds/linux`.
+  - **Baseline**: [`performancev1.md`](performancev1.md) §11; issue IDs in [`issues.md`](issues.md#phase-19-findings-2026-12-18); milestones P19.1–P19.16 in [`impl.md`](impl.md) §19.
 
 ---
 
@@ -267,7 +288,7 @@ Target SLOs are strictly distinguished from empirical measurements verified on a
 | Metric | Target SLO | Verified `v1.0.1` Measurement (Linux `x86_64`) | Status |
 | :--- | :--- | :--- | :--- |
 | **Core Binary Size** (`--no-default-features`) | `< 15.00 MiB` | **`12.84 MiB`** (`13,465,904` B; `9.67 MiB` on macOS ARM64) | **Met** |
-| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`) | **Met** |
+| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): **`44.51 MiB`** (`weave`, `46,674,280` B) / **`44.95 MiB`** (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8) | **Met** (both targets) |
 | **500k-Symbol Peak Indexing RSS** | `<= 80.0 MiB` | **`57.0 MiB`** (`scripts/pipeline_rss.sh`, `14.21 s` wall clock) | **Met** |
 | **500k-Symbol MCP Session Peak RSS** | `<= 80.0 MiB` | **`13.0 MiB`** (`200` queries, `3 ms/query` avg) | **Met** |
 | **Local `callers(...)` Query Latency & Recall** | `< 15 ms`, `100%` exact recall | **`7.46–9.06 ms`** CLI (`1.64–2.83 ms/call` batched MCP), **`100.0%`** recall (`8/8` TP) | **Met** |

@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary (Post-Optimization `b971593`)
 
-1. **Compact Binary Footprint**: All release tiers remain well under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta).
+1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) tiers remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2.
 2. **`kubernetes/kubernetes` (`383 MiB` / `32,124` files) — 21× Faster & 33× Smaller DB**:
    - **Standalone (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
    - **Custom (`weave-custom`)**: Indexed `18,926` files (`211,159` symbols) in **`2m00.56s` (`120.51 s`)**, **`267.0 MiB`** peak RSS, and **`399.2 MiB`** `.weave/graph.db`.
@@ -29,6 +29,8 @@ Built with `cargo build --release -p weave-graph-cli --no-default-features ...` 
 | **Standard (`team`)** | `--no-default-features --features team` | `14,104,104` | `13.45 MiB` | `+623.24 KiB` |
 | **Custom (`custom`)** | `--no-default-features --features custom` | `14,566,984` | `13.89 MiB` | `+1.05 MiB` |
 | **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` | `13.92 MiB` | `+1.08 MiB` (`+28.19 KiB` over `custom`) |
+
+These are 8-language builds. `release.yml` builds without `--no-default-features`, so the published archives include the extended languages; their measured sizes are in §11.2.
 
 ---
 
@@ -337,7 +339,7 @@ Measured on the `api-gateway` + `customers-service` pair; times include process 
 
 ## 10. Independent Ground-Truth Evaluations (P18.13–P18.18, 2026-12-18)
 
-Each evaluation below uses ground truth the code under test cannot influence, states its sample size, and names the command that reproduces it, per the rules in the evaluation plan (`docs/impl.md` §18). Two genuine gaps were found and are reported as found, not fixed here.
+Each evaluation below uses ground truth the code under test cannot influence, states its sample size, and names the command that reproduces it, per the rules in the evaluation plan (`docs/impl.md` §18). The gaps they found are reported as found, not fixed here; their root causes were identified later and are tracked as Phase 19 (`docs/impl.md` §19, baseline in §11 below).
 
 ### 10.1 Call-Graph Accuracy Against Compiler-Precise Edges (P18.13)
 
@@ -379,7 +381,7 @@ Recall: six real, already-existing call sites in `blast.rs` were mutated one at 
 | near_miss | 1/2 |
 | wrong_module_path | 2/2 |
 
-**Finding, not fixed here**: two mutations were not flagged at all — `capped_list` → `capped_list_zzz_missing` (nonexistent) and `capped_list` → `caped_list` (near-miss, one letter dropped). Both share a real symbol's name as a prefix/near-match. This looks like the phantom check's resolution is, in at least some cases, too lenient toward an unresolved name that closely resembles a real one — worth investigating, not root-caused here.
+**Finding, not fixed here**: two mutations were not flagged at all — `capped_list` → `capped_list_zzz_missing` (nonexistent) and `capped_list` → `caped_list` (near-miss, one letter dropped). **Root cause (found in Phase 19, replacing an earlier "too lenient toward near-matches" guess)**: both mutated call sites are arguments of `format!(...)` (`blast.rs`, the changed-files line and the folded-module line). The Rust extractor records no calls inside macro arguments, so neither name ever reached the phantom check (P19.2, GRAPH-02).
 
 **Limitations**: n=2 mutations per class, one file, one language (Rust); the false-positive baseline is one corpus, not a representative sample across languages.
 
@@ -401,7 +403,7 @@ Five small, real mutations were applied one at a time to `weave-graph-core` (eac
 
 Overall recall: 3/9 (0.33).
 
-**Finding, not fixed here**: the `csr.rs` row reached perfect recall, proving the mechanism works end to end. The `doc_comment.rs` misses are a real call-graph resolution gap: multiple `#[test]` functions in the same file call the same local helper (`summary(...)`), but only one of them resolved as a caller in the predicted set — not a token-budget or direction issue, since the helper and its other test caller DID appear as dependents. The `changes.rs` row predicting zero candidates for a real failure is unexplained and needs its own investigation.
+**Finding, not fixed here**: the `csr.rs` row reached perfect recall, proving the mechanism works end to end. **Root cause of the misses (found in Phase 19; the earlier "only one of several same-file callers resolved" diagnosis was wrong)**: the failing tests reach the mutated code only through calls inside assertion macros — `assert_eq!(summary(...), ...)` in `doc_comment/tests.rs` and `assert!(is_test_path(...))` in `changes/tests.rs`. The Rust extractor records no calls inside macro arguments, so those tests have no caller edge at all. This also explains the `changes.rs` row, previously left unexplained (P19.2, GRAPH-02).
 
 **Limitations**: one crate, five hand-picked (not random or adversarial) mutations; "recall" here means the predicted set as a whole, not per-mutation.
 
@@ -458,7 +460,75 @@ scripts/eval_agent_adoption.py --repo <repo> --model <model-id> --yes      # rea
 This evaluation was **not run**: every call it makes is a real, billed request to the Anthropic API, and the user explicitly chose to have the script built and reviewed rather than executed. What was verified at zero cost:
 
 - The script's own `WeaveMcp` client was run for real against `weave serve --mcp` on an indexed checkout of this repository: it discovered all 10 tools the `team` build exposes and correctly called `weave_file_api` and `weave_trace_calls`.
-- The three worked-example tasks' expected answers were checked against real tool output from that same run (not merely asserted): the `edge_confidence` signature task matched verbatim; the original caller-lookup task was replaced after discovering, live, that `weave_trace_calls` only surfaced a same-crate test caller of `touched_by_ranges` and missed its real cross-crate caller in `blast.rs` — a third genuine call-graph gap, alongside the ones in §10.2 and §10.3, not fixed here. The replacement task (`strip_markers` → `doc_summary_above`, a same-file call) resolves cleanly.
+- The three worked-example tasks' expected answers were checked against real tool output from that same run (not merely asserted): the `edge_confidence` signature task matched verbatim; the original caller-lookup task was replaced after discovering, live, that `weave_trace_calls` only surfaced a same-crate test caller of `touched_by_ranges` and missed its real cross-crate caller in `blast.rs` — a third genuine call-graph gap, alongside the ones in §10.2 and §10.3, not fixed here. Root cause (Phase 19): `blast.rs` imports it with `use weave_graph_core::changes::{…}`, and Rust imports from a sibling workspace crate are treated as external, so the call is recorded as unresolved with no edge (P19.1, GRAPH-01). The replacement task (`strip_markers` → `doc_summary_above`, a same-file call) resolves cleanly.
 - `--dry-run` prints the task list and a worst-case API-call count with no network access, so a maintainer can review exactly what would run and roughly what it would cost before spending anything.
 
 **Limitations**: a worked example of three tasks against this repository, not a general benchmark; "pass" is a literal substring match against an author-asserted expected answer, not independently re-derived (the other P18 evaluations use independent ground truth — this one is inherently about the model's behavior, which has no independent ground truth to check against); never run in CI, by design.
+
+## 11. Phase 19 Baseline (2026-12-18)
+
+Measured before any Phase 19 change; the Phase 19 exit gate (`docs/impl.md` §19, P19.16) compares against these numbers. Same VM as above, which is shared with other projects: every timing here is a single run with load not recorded, so treat it as indicative only. Issue IDs refer to `docs/issues.md`.
+
+### 11.1 This Repository's Own Index
+
+```bash
+cargo build --release -p weave-graph-cli --features team
+weave init --mode single && weave index        # in a checkout of 5abd851
+python3 -c "import sqlite3; c = sqlite3.connect('.weave/graph.db'); \
+  print(c.execute('SELECT name, SUM(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC LIMIT 8').fetchall())"
+```
+
+| Measurement | Value |
+| :--- | ---: |
+| `.weave/graph.db`, full index as built | `43,802,624` B (`41.77 MiB`) |
+| `nodes` / `edges` / `unresolved_refs` rows | `4,088` / `21,869` / `6,590` |
+| `symbol_fts_data` | `25,251,840` B (`24.08 MiB`, 58% of the file) |
+| `nodes` table | `4,743,168` B (`4.52 MiB`) |
+| Free pages after the full index | `2,128` of `10,694` (19.9%) |
+| After `VACUUM` | `33.13 MiB` (−21%) |
+| After FTS5 `optimize` + `VACUUM` | `33.08 MiB` (no further gain) |
+| Stored signature bytes, all nodes | `4,302,534` |
+| … of which three `coverage.json` key nodes | `4,067,105` (94.5%; largest `3,090,578` characters) |
+| Same tree re-indexed without `coverage.json` | `6.55 MiB` DB, `4,065` nodes, `233,681` signature bytes, `symbol_fts_data` `1,134,592` B |
+| Index time / peak RSS of that re-index | `1.56 s` / `51,200 KB` (`/usr/bin/time`, single run) |
+
+`coverage.json` is a tracked, generated llvm-cov report (REPO-01). It inflates the index because JSON keys store their whole value as the signature (PERF-G17) and every nested key re-indexes its subtree as FTS `body` (PERF-G18).
+
+### 11.2 Shipped Release Archives and Grammar Sizes
+
+```bash
+gh release download v1.0.1 -p 'weave-v1.0.1-x86_64-unknown-linux-gnu.tar.gz' -p 'weave-custom-v1.0.1-x86_64-unknown-linux-gnu.tar.gz'
+tar xzf <archive> && stat -c %s weave        # macOS: stat -f %z
+```
+
+| Published `v1.0.1` (`x86_64-unknown-linux-gnu`) | Archive | Unpacked binary |
+| :--- | ---: | ---: |
+| `weave` (`team`, Cargo defaults on) | `6,127,551` B | `46,674,280` B (`44.51 MiB`) |
+| `weave-custom` (`custom`, Cargo defaults on) | `6,348,495` B | `47,135,176` B (`44.95 MiB`) |
+
+Both are inside plan §7's `< 50 MiB` extended target. CI's `artifact-sizes` report (run `50279582013`, `rustc 1.100.1`) measured `core` `13,584,680` B, `fts` `13,622,952` B, `vector` `13,738,344` B, `slm` `13,691,624` B and `lang-extended` `46,115,208` B; only `core` is gated (`<= 15,728,640` B), so nothing gates what ships (RELEASE-02).
+
+Grammar sizes are code + data from `size -t` on each compiled `libtree-sitter-*.a` in a release build's `target/release/build/` — an upper bound on what LTO links, not an exact per-grammar share of the binary. 28 grammar libraries were located; together they are `39.19 MiB`:
+
+| Grammar | Code + data | Tier |
+| :--- | ---: | :--- |
+| C# | `5.06 MiB` | `lang-extended` |
+| Scala | `3.71 MiB` | `lang-extended` |
+| Haskell | `3.62 MiB` | `lang-extended` |
+| Swift | `3.50 MiB` | `lang-extended` |
+| Kotlin | `3.25 MiB` | `lang-extended` |
+| C++ | `3.25 MiB` | core |
+| TypeScript (incl. TSX) | `2.71 MiB` | core |
+| SQL | `2.32 MiB` | `lang-extended` |
+| Ruby | `1.99 MiB` | `lang-extended` |
+| PHP | `1.94 MiB` | `lang-extended` |
+
+The eight core grammars total `9.02 MiB` and the `lang-extended` ones `30.17 MiB`, consistent with CI's measured `lang-extended` − `core` binary difference of `31.02 MiB`.
+
+### 11.3 Unresolved References (Input to the Phantom Check)
+
+From the re-index in §11.1 (`unresolved_refs` table): `6,625` rows, `6,566` of them from `.rs` files. The most frequent Rust names are `map` (172), `new` (165), `to_string` (154), `iter` (142), `collect` (135), `path` (133), `Some` (131), `unwrap` (130), `join` (111), `clone` (104), `Storage` (84), `Path` (84), `filter` (77), `Ok` (76) and `len` (70) — mostly standard-library methods no type-free resolver can judge (GRAPH-03). `508` Rust rows name a symbol that does exist in the graph; that count mixes sibling-crate imports blocked as external (confirmed: `touched_by_ranges`, `Hunks` and `is_test_path` in `blast.rs`, and `Storage`; GRAPH-01) with member calls past the heuristic-candidate cap, and the two were not separated. No non-test source reads a dependency manifest (`Cargo.toml`, `package.json`, `pyproject.toml`), despite the phantom finding's message.
+
+### 11.4 Limitations
+
+One repository's own index, one VM, single runs with load not recorded. The grammar table is static-library size, not linked size. The `508` figure above is an upper bound on GRAPH-01's reach, not a measurement of it.
