@@ -28,7 +28,7 @@
 | **Phase 15** | Pluggable Code Hygiene Scorer | `P15.1–P15.4` | `hygiene` (standalone opt-in) | Zero-dep `AstHygieneAnalyzer` (Tree-sitter + 40-dim SimHash), `weave hygiene`, `weave_hygiene`, `pr-review --hygiene` | ✅ **Done** (`v1.0.1`) |
 | **Phase 16** | Long-Tail Language Fallback Tier | `P16.1–P16.3` | Base (`core`) | Deterministic regex symbol extractor for 12+ long-tail languages/build files; remote VM corpus benchmark | ✅ **Done** (`v1.0.1`) |
 | **Phase 17** | Deterministic Security for AI-Generated Code | `P17.1–P17.4` | Base + `pr-review` / `policy-lint` | Guardrail-tampering blocker in `pr-review`, plus secret-pattern, `unsafe`, panic, `#[allow]`, and citation audits | ✅ **Done** (`v1.0.1`) |
-| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | `P18.0–P18.19` | Base (`core`) | Signed wiring cards, static MCP `instructions`, lossless grouped tiers, `impact_radius` direction, hunk-level `weave blast`, multi-seed traversal; savings unclaimed until P18.0 measures them | 🚧 **In Progress** (13 of 20 done: build items complete, evaluations planned) |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | `P18.0–P18.19` | Base (`core`) | Signed wiring cards, static MCP `instructions`, lossless grouped tiers, `impact_radius` direction, hunk-level `weave blast`, multi-seed traversal; savings unclaimed until P18.0 measures them | 🚧 **In Progress** (14 of 20 done: build items and the federation benchmark complete, evaluations planned) |
 
 ---
 
@@ -353,7 +353,7 @@ Planned evaluations. Each uses ground truth that is independent of the code unde
 - [ ] **P18.16 — Answer-Sufficiency Eval (no LLM)**: For interface questions (signature, callers set, callees set), check whether the answer is present in the tool output alone: a deterministic proxy for answering without opening the file.
 - [ ] **P18.17 — Agent Adoption Protocol (manual, billed)**: The same task set with and without the MCP server, logging tool-call share, API-reported input tokens and test pass, with repeats and variance. Opt-in; never part of CI.
 - [ ] **P18.18 — Hunk-vs-File Shrink Over Repo History**: For the last N commits, compare touched and impacted set sizes at hunk and file precision, and assert hunk is always a subset of file.
-- [ ] **P18.19 — Multi-Repo Federation Benchmark**: `scripts/bench_federation.sh` links each microservice of a multi-service repo as its own weave repo; results in [`performancev1.md`](performancev1.md) §9.
+- [x] **P18.19 — Multi-Repo Federation Benchmark**: `scripts/bench_federation.sh` links each of the eight spring-petclinic-microservices services, each as its own weave repo, pairwise (28 pairs) and times index, link, federated reads and contract checks. Results and limits are in [`performancev1.md`](performancev1.md) §9. Link time was about 2× the two repos' cold index time and does not run incrementally; no pair used more than 21 MiB.
 
 ---
 

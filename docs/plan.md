@@ -252,12 +252,11 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
     - Rust/JVM/Jest/RSpec test layouts.
     - Capped markdown lists.
     - One multi-seed CSR traversal per report.
-  - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8).
+  - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8) and a multi-repo federation benchmark on eight separately indexed microservices (`scripts/bench_federation.sh`; §9).
   - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
   - **Planned**:
     - Independent-ground-truth evaluations: call-graph accuracy against compiler-precise edges, phantom-symbol detection by mutation, test-selection recall for blast, and an LLM-free answer-sufficiency check.
     - A manual, billed agent-adoption protocol.
-    - A multi-repo federation benchmark.
 
 ---
 
