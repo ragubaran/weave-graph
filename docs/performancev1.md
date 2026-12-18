@@ -176,3 +176,159 @@ Evaluated on a pinned multi-language ground-truth corpus (Rust: `auth.rs`, `bill
 ## 7. Remaining Observation (Future Work)
 
 - **FTS5 Peak RSS in `custom` (`torvalds/linux`)**: Even with `edges.spill`, `content='nodes'`, and `vec_chunks` gated, `weave-custom` still spends **`224.5 s`** (`optional_ms`, `42.8%` of wall-clock) and **`1,261.4 MiB`** peak RSS populating `symbol_fts` across `1,363,307` symbol bodies/docstrings. Streaming `symbol_fts` in smaller transaction batches (with explicit FTS5 `automerge` / `crisismerge` tuning) is the clearest remaining lever to bring `1.3M+`-symbol `custom` RSS closer to `core`'s `307.8 MiB`.
+
+---
+
+## 8. Per-Request Agent Token Usage (Phase 18 harness, 2026-12-18)
+
+These numbers come from `crates/weave-graph-cli/tests/token_harness.rs`, run on the 6-vCPU Linux VM with a debug build and `--features team` (the release `weave` feature set). Token counts do not depend on the build profile. The run used the final Phase 18 code, including the 8,000-token default ceiling and the one-hop `trace_calls` default.
+
+```bash
+cargo test -p weave-graph-cli --features team --test token_harness -- --include-ignored --nocapture
+```
+
+**How it was measured**
+- **Tokenizers.** Counts come from two offline BPE tokenizers, `cl100k_base` and `o200k_base` (`tiktoken-rs`, dev-dependency only). No offline tokenizer matches Claude's, so treat both as proxies.
+- **Tasks.** Each task is one function or method whose name is unique in its corpus, picked evenly across files.
+- **"Without weave" baselines.**
+  - "Read one function" means reading the whole file.
+  - "Who calls it" means `grep -rn <name>` output (one-hop, lexical mentions).
+  - "Orient on it" means both of those.
+- **"With weave" equivalents.**
+  - "Read one function" is `weave_file_api` plus a read of only the symbol's span.
+  - "Who calls it" is `weave_trace_calls`, measured at its default depth 1 and at depth 2.
+  - "Orient on it" is `weave_explore`.
+- **Percentages.** "Fewer tokens" is `1 − ratio`, where the ratio is the median across tasks of (weave tokens ÷ baseline tokens), computed per task.
+- **Not counted.** File reads are raw text; the line-number prefixes an agent's file-read tool adds are excluded.
+
+### 8.1 Tokens per Task (median, cl100k / o200k)
+
+| Corpus | Task | Without weave (calls) | With weave (calls) | Median weave / without | Fewer tokens |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| This workspace's `crates/` (40 tasks) | Read one function | `3126 / 3147` (1) | `832 / 832` (2) | `0.24` | `76%` |
+| | Who calls it, depth 1 (default) | `106 / 109` (1) | `145 / 150` (1) | `0.92` | `8%` |
+| | Who calls it, depth 2 | `106 / 109` (1) | `562 / 594` (1) | `3.52` | `−252%` (3.5× more) |
+| | Orient on it | `3812 / 3836` (2) | `1843 / 1890` (1) | `0.47` | `53%` |
+| Parse fixtures, one small file per language (18 tasks) | Read one function | `57 / 60` (1) | `108 / 110` (2) | `1.53` | `−53%` (1.5× more) |
+| | Who calls it (either depth) | `26 / 26` (1) | `28 / 28` (1) | `1.13` | `−13%` |
+| | Orient on it | `120 / 120` (2) | `196 / 196` (1) | `1.77` | `−77%` |
+
+**Median `weave_impact_radius` response (callers):** `390` cl100k tokens on the workspace, `14` on the fixtures.
+
+**Paid on every request** (the client's prompt cache discounts it): the `initialize` `instructions` text is `128` cl100k / `129` o200k tokens, and the `tools/list` definitions are `1,064` cl100k / `1,106` o200k. Together that is about `1.2k` tokens. Before the Phase 18 tool changes (before `weave_working_tree_impact`, the `docs`, `focus`, `direction` and `offset` arguments, and the small-file hint) the same two items were `109` and `923`. The harness fails if `tools/list` exceeds `2,000` or `instructions` exceeds `200` tokens.
+
+**Findings**
+- **Real source files:** signatures plus a span read use about a quarter of the tokens of a full-file read (`76%` fewer), and `weave_explore` replaces two calls with one at about half the tokens (`53%` fewer). For scale, the two medians differ by about `2.3k` tokens for one function read, against the roughly `1.2k` fixed cost above.
+- **Tiny files:** reading the whole file is cheaper than any weave call (`1.1×` to `1.8×` more tokens through weave). The `instructions` text now tells agents so.
+- **"Who calls it":** at the default one hop, `weave_trace_calls` is about `8%` smaller than a lexical `grep` and carries call-resolved edges rather than text matches. Two hops return `3.5×` the tokens of the `grep`; it carries more information (transitive), but it is not the smaller answer, which is why the default is one hop.
+
+**Limitations.**
+- The two corpora are this repository (40 tasks) and one small file per language (18 tasks), on one machine.
+- The baselines are idealized: a real agent's `grep` and file reads add line numbers and context, and an agent may read more than one file.
+- Both tokenizers are proxies for the model's own.
+- The workspace corpus grows as the repository does, so a rerun will not reproduce these exact medians; the fixture corpus is fixed.
+- The numbers measure response size, not whether an agent answers correctly (see the evaluation plan, P18.13–P18.19).
+
+### 8.2 Token-Estimate Accuracy (`max_tokens` budgets)
+
+The table compares each estimator against the larger of the two BPE counts, over every measured text (282 workspace samples).
+
+| Estimator | Upper bound in | Median estimate / BPE | Min | Max |
+| :--- | ---: | ---: | ---: | ---: |
+| Whitespace words (the previous `estimate_tokens`) | `0/282` | `0.24` | `0.09` | `0.69` |
+| `bytes / 4` | `47/282` | `0.88` | `0.72` | `1.38` |
+| `bytes / 3` | `279/282` | `1.17` | `0.95` | `1.84` |
+| **2.5 bytes + 1 per line (shipped `estimate_tokens`)** | `282/282` | `1.45` | `1.22` | `2.34` |
+
+On the fixtures (128 samples) the shipped estimate was also an upper bound in `128/128` (median `1.50`, min `1.02`). The harness asserts this on every run. The previous whitespace count was below both BPE counts in every sample, so a `max_tokens: N` budget used to return about `4×N` real tokens at the median; now a budget is not exceeded in real tokens, at the cost of shedding about `1.5×` more than strictly needed at the median.
+
+---
+
+## 9. Multi-Repo Federation: `weave link` Performance (2026-12-18)
+
+This section measures the `federation` feature (`weave link`, `query-federated`, `report-federated`, `check-contracts`) on a real multi-service project: [`spring-petclinic-microservices`](https://github.com/spring-petclinic/spring-petclinic-microservices) at commit `68549f1` (2026-12-16). Each of its eight Java services was copied into its own directory with its own `.weave/`, indexed, and linked pairwise, which is the layout `weave init --mode multiple` is for.
+
+```bash
+cargo build --release -p weave-graph-cli --features team
+QUERY_SYMBOL='CustomersServiceClient::getOwner' \
+DRIFT_FILE=src/main/java/org/springframework/samples/petclinic/visits/DriftProbe.java \
+DRIFT_BODY='package org.springframework.samples.petclinic.visits; public class DriftProbe { public String probe() { return null; } }' \
+RUNS=5 scripts/bench_federation.sh <the eight spring-petclinic-*-service/gateway/server directories>
+```
+
+**Conditions.** Release `weave` (`--features team`, the shipped feature set) built from the Phase 18 working tree. Linux 6.8, 6 vCPU, GNU `time` for wall-clock and peak RSS. The host is shared with other workloads: load average was `6.03` at the start of run 1 and `4.95` at the start of run 2 on 6 cores, so every absolute time below is inflated and noisy. Repeatable steps are medians of 5.
+
+### 9.1 Each Service as Its Own Repo (cold index, run 1)
+
+| Service (own repo) | Source files | Symbols | Cold index (ms) | Peak RSS (MiB) | `graph.db` (KiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `api-gateway` | 70 | 4,703 | 808 | 22 | 3,480 |
+| `customers-service` | 25 | 129 | 122 | 11 | 272 |
+| `genai-service` | 19 | 107 | 225 | 12 | 928 |
+| `vets-service` | 17 | 86 | 112 | 11 | 212 |
+| `visits-service` | 14 | 81 | 120 | 11 | 212 |
+| `config-server` | 6 | 22 | 115 | 9 | 156 |
+| `discovery-server` | 4 | 20 | 78 | 8 | 148 |
+| `admin-server` | 4 | 26 | 77 | 8 | 148 |
+
+Symbol counts are derived from the composite node counts in §9.2 (the gateway's `4,703` also matches `weave status`). The gateway dominates because it bundles front-end JavaScript libraries alongside its `18` Java files.
+
+### 9.2 `weave link` per Pair
+
+All 28 pairs of the 8 services were linked. Representative pairs (all pairs are in the script's output):
+
+| Pair | Composite nodes | Repo-local edges | Cross-repo edges | Cycles | Link, run 1 / run 2 (ms) | Peak RSS (MiB) | Federated db (KiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `api-gateway` + `customers-service` | 4,832 | 164 | 18 | 1 | 1,985 / 2,164 | 21 | 2,500 |
+| `api-gateway` + `genai-service` | 4,810 | 83 | 38 | 0 | 2,299 / 1,762 | 20 | 2,860 |
+| `api-gateway` + `vets-service` | 4,789 | 92 | 0 | 0 | 2,028 / 2,431 | 21 | 2,460 |
+| `customers-service` + `vets-service` | 215 | 110 | 2 | 1 | 529 / 583 | 10 | 252 |
+| `customers-service` + `genai-service` | 236 | 101 | 3 | 1 | 725 / 788 | 13 | 616 |
+| `vets-service` + `visits-service` | 167 | 35 | 0 | 0 | 448 / 353 | 11 | 216 |
+| `genai-service` + `visits-service` | 188 | 26 | 2 | 0 | 466 / 490 | 12 | 480 |
+| `config-server` + `discovery-server` | 42 | 0 | 0 | 0 | 417 / 378 | 9 | 156 |
+
+| Across all 28 pairs | Run 1 | Run 2 |
+| :--- | ---: | ---: |
+| Total link time, all pairs back to back | `27.0 s` | `23.2 s` |
+| Median pair | `453 ms` | `445 ms` |
+| Fastest / slowest pair | `267 ms` / `4,127 ms` | `240 ms` / `2,431 ms` |
+| 7 pairs that include `api-gateway`: median (range) | `2,299 ms` (`1,985`–`4,127`) | `2,035 ms` (`1,739`–`2,431`) |
+| The other 21 pairs: median (range) | `417 ms` (`267`–`725`) | `410 ms` (`240`–`788`) |
+| Peak RSS, any pair | `21 MiB` | `21 MiB` |
+
+- **Memory is small.** No pair exceeded `21 MiB` peak RSS. Each pair writes a federated database of `156` KiB to `2.8` MiB into both repos' `.weave/federation/`.
+- **Time follows source size.** Pairs without the gateway take roughly `0.3`–`0.8 s`; pairs with it take roughly `1.7`–`2.4 s`. The `4,127 ms` result in run 1 (`api-gateway` + `discovery-server`) did not repeat: the same pair took `1,888 ms` in run 2, so it is host noise.
+- **Linking costs about twice the indexing it builds on.** Across the 28 pairs (run 1), link time was `1.35`–`4.66×` the sum of the two repos' cold index times, median `1.92×`. This matches how `crates/weave-graph-cli/src/federation.rs` works: `weave link` loads both `graph.db` files and then re-parses both repos' raw source (`parse_all`) to retry unresolved references against the other repo, then writes the composite graph into both repos.
+- **Cross-repo edges are name matches, not HTTP calls.** The services talk over REST, so the edges found (`gateway`+`customers` `18`, `gateway`+`genai` `38`, `gateway`+`visits` `7`, `config-server`+`genai` `8`, a few `2`–`3`) come from short-name resolution against same-named classes and methods. Read them as "names that collide or are shared", not as service dependencies.
+- **Cycle counts include cycles inside one repo.** `customers-service` reports `1` cycle in every pair it is in, even with `0` cross-repo edges, because the cycle is inside that service.
+
+### 9.3 Linking Does Not Run Incrementally
+
+After adding one new file to `visits-service`, an incremental index of that repo took `87` ms (run 1) and `127` ms (run 2), but relinking it with `genai-service` took `452` ms and `374` ms, the same order as the first link (`466` ms and `490` ms). So today a one-file edit costs a full re-parse and re-compose per linked partner.
+
+For `N` repos linked pairwise that is `N(N-1)/2` links: `28` pairs here, `23`–`27` s in total. After editing one service, refreshing its links means `N-1` relinks (`7` here).
+
+### 9.4 Federated Reads and Contract Checks
+
+Measured on the `api-gateway` + `customers-service` pair; times include process start.
+
+| Step | Run 1 (ms) | Run 2 (ms) | Peak RSS (MiB) |
+| :--- | ---: | ---: | ---: |
+| `query-federated "callers(CustomersServiceClient::getOwner)"` | `18` | `17` | `6` |
+| `query-federated "impact(CustomersServiceClient::getOwner)"` | `29` | `28` | `7` |
+| `report-federated` | `53` | `48` | `10` |
+| `check-contracts`, no drift (consumer `api-gateway`, 7 linked providers) | `196` | `171` | `12` |
+| `check-contracts --diff`, drift in `visits-service` (consumer `genai-service`) | `297` | `305` | `17` |
+
+- **Reads are cheap.** Federated queries and the canvas report answer in tens of milliseconds because they read the persisted composite graph and never re-parse.
+- **`check-contracts` re-parses each linked provider**, so it scales with the providers' source size, not with the consumer's.
+- **Drift detection was verified, not assumed.** After adding a new public class to `visits-service`, `check-contracts --diff` from `genai-service` reported `+ ADDED: class DriftProbe` and `+ ADDED: method DriftProbe::probe`. The exit code is `0` under the default `staleness_policy = "warn"` and `1` under `"strict"`.
+
+### 9.5 Limitations
+
+- **Small corpus.** The services have `4`–`70` files and `20`–`4,703` symbols. Link time at larger sizes (hundreds of thousands of symbols per repo) is not measured here, and the `~2×` ratio is observed only in this range.
+- **Two runs on a loaded shared host.** Total link time differed by `14%` between runs, and the largest single-pair difference was `2.2×`. Treat each figure as an order of magnitude, not a precise benchmark.
+- **Java only**, one project, one machine, one binary.
+- **Cross-repo edge counts reflect naming**, as explained above, not real service coupling.
+- **Symbol counts per service are derived**, not read from `weave status`, except for the gateway.

@@ -72,7 +72,8 @@ weave blast --base main     # deterministic PR blast-radius report
 - `weave_repo_map` — ranked architectural overview within a token budget
 - `weave_file_api` — signatures and spans without reading entire files
 - `weave_trace_calls` — exact incoming/outgoing call chains (`precise: true` filters heuristic edges)
-- `weave_impact_radius` — transitive blast radius before editing a symbol
+- `weave_impact_radius` — transitive blast radius before editing a symbol: everything that depends on it (`direction: "callees"` for what it depends on)
+- `weave_working_tree_impact` — after editing: touched symbols, what depends on them, and candidate tests, for your uncommitted changes
 - `weave_explore` — one-call budgeted context bundle (summary + callers + impact + source excerpt)
 - `weave_find_all` — exhaustive symbol-aware search (`team`/`custom`)
 - `weave_check_freshness` & `weave_verify` — git/working-tree freshness and unresolved-reference verification

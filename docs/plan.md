@@ -126,7 +126,7 @@ Declarative governance files (evaluated when `policy-lint` / `federation` are co
 
 ---
 
-## 5. Portfolio Capability Matrix (`Phases 1–17`)
+## 5. Portfolio Capability Matrix (`Phases 1–18`)
 
 Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl.md`](impl.md):
 
@@ -149,6 +149,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 15** | Pluggable Code Hygiene Scorer | `hygiene` (standalone opt-in) | Zero-dependency AST + 40-dim SimHash hygiene analyzer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) | **Delivered (`v1.0.1`)** |
 | **Phase 16** | Long-Tail Language Fallback Tier | Base (`core`) | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
 | **Phase 17** | Deterministic Security for AI-Generated Code | Base + `pr-review` / `policy-lint` | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Base (`core`) | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **In Progress** |
 
 ---
 
@@ -234,6 +235,29 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 ### Phase 17 — Deterministic Security & Invariants for AI-Generated Code *(Delivered)*
 - **Business Goal**: Prevent autonomous coding agents from bypassing repository guardrails, leaking credentials, or introducing unsafe/panicking production code.
 - **Functional Scope**: `guardrail_modified_finding` (`Severity::Blocker` in `weave pr-review` whenever `.weave/contracts.yml`, `.weave/policy.yaml`, or `.weave/config.toml` is modified) plus deterministic `weave verify` audits (`[ai.invariants]`): undocumented `unsafe` blocks, library panic macros (`unwrap`/`expect`/`panic!`), `#[allow(...)]` lint suppressions, doc-file/date citations in code comments, and hardcoded secret patterns.
+
+### Phase 18 — Agent Token Efficiency & Precise Blast Radius *(In Progress)*
+- **Business Goal**: Cut the tokens and round trips an AI agent spends per code question, and make PR blast-radius reports smaller and more accurate. No savings figure is published until a per-request harness measures it.
+- **Functional Scope**:
+  - **MCP surface**:
+    - `weave_file_api` renders declaration signatures.
+    - `initialize` returns a static `instructions` string.
+    - Tool descriptions say when to use each tool.
+    - `trace_calls` and `impact_radius` group hops by file before shedding.
+    - `weave_impact_radius` takes `direction` (`callers` default, `callees`, `both`).
+    - `weave_explore` takes `focus` (`interface`/`behavior`).
+    - `weave_find_all` takes `offset`.
+  - **`weave blast`**:
+    - Hunk-level touched symbols when the index matches the PR head, with explicit file-level fallback and a `precision` field.
+    - Rust/JVM/Jest/RSpec test layouts.
+    - Capped markdown lists.
+    - One multi-seed CSR traversal per report.
+  - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8).
+  - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
+  - **Planned**:
+    - Independent-ground-truth evaluations: call-graph accuracy against compiler-precise edges, phantom-symbol detection by mutation, test-selection recall for blast, and an LLM-free answer-sufficiency check.
+    - A manual, billed agent-adoption protocol.
+    - A multi-repo federation benchmark.
 
 ---
 

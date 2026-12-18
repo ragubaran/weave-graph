@@ -2,12 +2,12 @@
 
 > **Document Role**: Engineering Roadmap & Release Gate Tracker (Product Management)  
 > **Production Release Baseline**: [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1) (12 cross-platform binary archives + `SHA256SUMS.txt`)  
-> **Business & Functional Specification**: [`docs/plan.md`](plan.md) (synchronized 1-to-1 across Phases 1–17)  
+> **Business & Functional Specification**: [`docs/plan.md`](plan.md) (synchronized 1-to-1 across Phases 1–18)  
 > **Empirical Performance & Profiling Report**: [`docs/performancev1.md`](performancev1.md) · **Issue & Deferred Register**: [`docs/issues.md`](issues.md)
 
 ---
 
-## Executive Portfolio Delivery Summary (`Phases 1–17`)
+## Executive Portfolio Delivery Summary (`Phases 1–18`)
 
 | Phase | Roadmap Workstream | Milestones | Target Build Tier | Release Exit Gate | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -28,6 +28,7 @@
 | **Phase 15** | Pluggable Code Hygiene Scorer | `P15.1–P15.4` | `hygiene` (standalone opt-in) | Zero-dep `AstHygieneAnalyzer` (Tree-sitter + 40-dim SimHash), `weave hygiene`, `weave_hygiene`, `pr-review --hygiene` | ✅ **Done** (`v1.0.1`) |
 | **Phase 16** | Long-Tail Language Fallback Tier | `P16.1–P16.3` | Base (`core`) | Deterministic regex symbol extractor for 12+ long-tail languages/build files; remote VM corpus benchmark | ✅ **Done** (`v1.0.1`) |
 | **Phase 17** | Deterministic Security for AI-Generated Code | `P17.1–P17.4` | Base + `pr-review` / `policy-lint` | Guardrail-tampering blocker in `pr-review`, plus secret-pattern, `unsafe`, panic, `#[allow]`, and citation audits | ✅ **Done** (`v1.0.1`) |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | `P18.0–P18.19` | Base (`core`) | Signed wiring cards, static MCP `instructions`, lossless grouped tiers, `impact_radius` direction, hunk-level `weave blast`, multi-seed traversal; savings unclaimed until P18.0 measures them | 🚧 **In Progress** (13 of 20 done: build items complete, evaluations planned) |
 
 ---
 
@@ -326,7 +327,37 @@
 
 ---
 
-## 18. Cross-Phase Dependency & Delivery Topology
+## 18. Phase 18: Agent Token Efficiency & Precise Blast Radius 🚧 In Progress
+
+Savings are claimed only from per-request measurements (P18.0, Core Invariant 9); the planned evaluations below use ground truth independent of the code under test.
+
+- [x] **P18.0 — Per-Request Token Harness**: `crates/weave-graph-cli/tests/token_harness.rs`, with `tiktoken-rs` as a dev-dependency only (approved), measures `cl100k`/`o200k` tokens per task, calls per task, `tools/list` + `instructions` size and estimator error, and fails if either fixed cost passes a tripwire. It covers the parse fixtures (runs in CI) and this workspace (`--ignored`). Results are in [`performancev1.md`](performancev1.md) §8. On real source, "read one function" uses a median 0.24× the tokens of a full-file read (76% fewer) and `weave_explore` uses 0.47× of read plus grep in one call instead of two (53% fewer). One-hop `trace_calls` is 0.92× a `grep` (8% fewer); two hops is 3.5×. On one-file-per-language fixtures weave costs more (1.1× to 1.8×).
+- [x] **P18.1 — Tool-Definition Diet & Static `instructions`**: Tool descriptions now lead with when to use each tool and carry no milestone codes or implementation jargon. `initialize` returns a static `instructions` string naming the core tools. Guarded by `tool_definitions_carry_no_internal_milestone_codes` and `handle_initialize`.
+- [x] **P18.2 — Signatures in Wiring Cards**: `weave_file_api` (and `weave_explore`'s file-API section) renders each symbol's declaration signature, capped at 160 characters. New first shedding tier: signatures → spans → names → counts.
+- [x] **P18.3 — Upper-Bound Token Estimator**: `estimate_tokens` is now 2.5 bytes plus one per line. Across the P18.0 samples it was at or above the larger of the `cl100k`/`o200k` counts every time (282/282 workspace, 128/128 fixtures; median 1.45–1.50×), and the harness asserts that on every run. The whitespace count it replaces was a median 0.25× of BPE and never an upper bound. All `max_tokens` budgets share it.
+- [x] **P18.4 — Server-Side Default Ceiling**: A call that omits `max_tokens` is re-rendered under 8,000 estimated tokens only when its output exceeds that; smaller output is returned unchanged and an explicit `max_tokens` always wins. Covers repo map, file API, trace calls, impact radius, explore and find-all. `weave_trace_calls` also defaults to depth 1 now, since the harness showed depth 2 returning more than twice a one-hop `grep`.
+- [x] **P18.5 — `weave_explore` `focus`**: `"behavior"` keeps the source excerpt longest; omitted `focus` keeps the existing order and output.
+- [x] **P18.6 — Grouped-by-File Tier & `weave_find_all` `offset`**: `trace_calls` and `impact_radius` group hops by file before any lossy shedding. `find_all` truncation names the next page (`offset=K`), and `offset` skips rows already returned.
+- [x] **P18.7 — Opt-In Doc Summary in Wiring Cards**: `weave_file_api` takes `docs: true` and adds each symbol's first doc-comment sentence, read from disk at query time (never for RBAC-hidden symbols, and never for a path that did not match an indexed symbol). The comment reader moved to `weave_graph_core::doc_comment` so the FTS backfill and the MCP tool share one implementation; it lives in core because the MCP crate cannot depend on the parse crate. New first shedding tier: docs → signatures → spans → names → counts. Python docstrings are not picked up.
+- [x] **P18.8 — Hunk-Level `weave blast`**: When the index was built at `head`, only the innermost symbols overlapping a `git diff -U0` hunk count as touched. Dirty or hunk-less files fall back to file-level, and the report's `precision` field (`"hunk"`/`"file"`) says which applied.
+- [x] **P18.9 — Blast Test Layouts & Bounded Markdown**: Candidate tests now include Rust `tests.rs`/`test.rs`, `test/` and `__tests__/` directories and `*_spec.*` files. Markdown caps changed-file and module-member lists at 20 entries (JSON keeps all).
+- [x] **P18.10 — Working-Tree Blast for Agents**: New `weave_working_tree_impact` MCP tool: diffs the working tree against `HEAD`, matches the old-side line ranges to indexed spans, and returns touched symbols, dependents (default callers) and candidate tests in one call. A file falls back to file-level unless every indexed signature sits on the `HEAD` line the index claims, and the result says how many files did. The diff parsing, innermost-symbol selection and test-path detection moved to `weave_graph_core::changes`, shared with `weave blast`. The MCP crate already ran `git` for `weave_check_freshness`, so no new dependency direction.
+- [x] **P18.11 — `weave_impact_radius` `direction`**: `callers` (default, decided 2026-12-18 to match `weave blast`: what depends on the symbol), `callees` (what it depends on, header-tagged `[callees]`) or `both`. `weave_explore`'s impact section follows the default. `weave query impact()` and the Python binding still walk callees.
+- [x] **P18.12 — Multi-Seed Graph Traversal**: `CsrGraph::callers_within_many` / `reachable_within_many` replace per-symbol loops in `weave blast` and `watch`. Callers mode now transposes the CSR once per report instead of once per touched symbol. The CLI's direct `roaring` dependency is removed.
+
+Planned evaluations. Each uses ground truth that is independent of the code under test and names the command that reproduces it:
+
+- [ ] **P18.13 — SCIP-Grounded Call-Graph Accuracy**: Precision and recall of `trace_calls`, `impact_radius` and `weave query callers()` against compiler-precise edges imported with `weave import-scip`, on this workspace and the parse fixtures, with exact and heuristic edges reported separately.
+- [ ] **P18.14 — Phantom-Symbol Mutation Eval**: For `weave_verify`, the false-positive rate on every unmodified file of a real corpus, plus recall per mutation class (identifier near-misses, wrong module path). No hand-authored scenario set, and classes the check cannot see are listed.
+- [ ] **P18.15 — Test-Selection Recall**: Apply small mutations to functions, run the suite on the VM, and compare the tests that fail with `weave blast` / `weave_working_tree_impact` candidate tests. Recall is the safety number, precision the saving.
+- [ ] **P18.16 — Answer-Sufficiency Eval (no LLM)**: For interface questions (signature, callers set, callees set), check whether the answer is present in the tool output alone: a deterministic proxy for answering without opening the file.
+- [ ] **P18.17 — Agent Adoption Protocol (manual, billed)**: The same task set with and without the MCP server, logging tool-call share, API-reported input tokens and test pass, with repeats and variance. Opt-in; never part of CI.
+- [ ] **P18.18 — Hunk-vs-File Shrink Over Repo History**: For the last N commits, compare touched and impacted set sizes at hunk and file precision, and assert hunk is always a subset of file.
+- [ ] **P18.19 — Multi-Repo Federation Benchmark**: `scripts/bench_federation.sh` links each microservice of a multi-service repo as its own weave repo; results in [`performancev1.md`](performancev1.md) §9.
+
+---
+
+## 19. Cross-Phase Dependency & Delivery Topology
 
 ```mermaid
 flowchart LR
@@ -343,6 +374,7 @@ flowchart LR
     P11 --> P15["Phase 15: Pluggable Code Hygiene ✅"]
     P1 --> P16["Phase 16: Long-Tail Language Fallback ✅"]
     P9 --> P17["Phase 17: AI-Code Security Audits ✅"]
+    P10 --> P18["Phase 18: Agent Token Efficiency & Precise Blast 🚧"]
     P2 -.-> P5["Phase 5: Generative Local Assistant ⏸️ Held"]
     P2 -.-> P6["Phase 6: CLI Turso Selector ⏸️ Held"]
     P7 -.-> P8["Phase 8: Learned BGE Embeddings ⏸️ Held"]
