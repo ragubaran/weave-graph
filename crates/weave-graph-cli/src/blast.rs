@@ -9,7 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::git::{self, Hunks};
+use crate::git;
+use weave_graph_core::changes::{Hunks, is_test_path, touched_by_ranges};
 use weave_graph_core::modules::{aggregate_file_edges, build_modules};
 use weave_graph_core::{Node, NodeId, Storage};
 use weave_graph_parse::{Language, contract};
@@ -303,11 +304,7 @@ fn touched_nodes<'a>(
     let mut touched = Vec::new();
     for (path, file_nodes) in by_file {
         match hunks.and_then(|h| h.get(path)) {
-            Some(ranges) => {
-                for &range in ranges {
-                    touched.extend(innermost_overlapping(&file_nodes, range));
-                }
-            }
+            Some(ranges) => touched.extend(touched_by_ranges(&file_nodes, ranges)),
             None => {
                 precision = "file";
                 touched.extend(file_nodes);
@@ -317,38 +314,6 @@ fn touched_nodes<'a>(
     touched.sort_by_key(|n| n.id);
     touched.dedup_by_key(|n| n.id);
     (touched, precision)
-}
-
-/// Symbols overlapping `(lo, hi)`, minus any that strictly contains another
-/// hit: editing a method touches the method, not its whole class or impl.
-fn innermost_overlapping<'a>(file_nodes: &[&'a Node], (lo, hi): (u32, u32)) -> Vec<&'a Node> {
-    let hits: Vec<&Node> = file_nodes
-        .iter()
-        .copied()
-        .filter(|n| n.line_start <= hi && n.line_end >= lo)
-        .collect();
-    hits.iter()
-        .copied()
-        .filter(|outer| !hits.iter().any(|inner| strictly_contains(outer, inner)))
-        .collect()
-}
-
-fn strictly_contains(outer: &Node, inner: &Node) -> bool {
-    outer.line_start <= inner.line_start
-        && inner.line_end <= outer.line_end
-        && (outer.line_start, outer.line_end) != (inner.line_start, inner.line_end)
-}
-
-fn is_test_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let mut segments = lower.split('/');
-    let file_name = segments.next_back().unwrap_or_default();
-    segments.any(|dir| matches!(dir, "tests" | "test" | "__tests__"))
-        || matches!(file_name, "tests.rs" | "test.rs")
-        || file_name.starts_with("test_")
-        || ["_test.", ".test.", ".spec.", "_spec."]
-            .iter()
-            .any(|marker| file_name.contains(marker))
 }
 
 /// Joins at most `LIST_BUDGET` items, naming how many were left out.

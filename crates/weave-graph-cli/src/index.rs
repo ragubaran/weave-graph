@@ -9,6 +9,10 @@ use std::time::Instant;
 
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
 
+#[cfg(feature = "fts")]
+use weave_graph_core::doc_comment::doc_comment_above;
+#[cfg(any(feature = "vector", feature = "fts"))]
+use weave_graph_core::doc_comment::line_starts as source_line_starts;
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
 use weave_graph_parse::{
     ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
@@ -622,47 +626,6 @@ fn update_vector_index(
     })
 }
 
-/// Common single-line comment markers across the languages this project
-/// already extracts — a plain prefix scan (AGENTS.md §3's zero-regex
-/// rule), not per-`Language` dispatch. Cheap/approximate by design: wrong
-/// for a comment separated from its symbol by a blank line or an
-/// attribute/decorator, correct otherwise.
-#[cfg(feature = "fts")]
-const COMMENT_MARKERS: &[&str] = &["///", "//!", "//", "#", "/*", "*", "--"];
-
-/// The byte range of line `idx` (0-indexed) — same offset technique
-/// `source_span` uses, kept separate since it addresses one line rather
-/// than a `line_start..=line_end` node span.
-#[cfg(feature = "fts")]
-fn nth_line<'a>(source: &'a str, line_starts: &[usize], idx: usize) -> Option<&'a str> {
-    let start = *line_starts.get(idx)?;
-    let end = line_starts.get(idx + 1).copied().unwrap_or(source.len());
-    Some(source[start..end].trim_end_matches(['\n', '\r']))
-}
-
-/// Scans the lines immediately above `line_start` (1-indexed, matching
-/// `Node.line_start`) for a contiguous run of comment-marker-prefixed
-/// lines, stopping at the first blank or non-comment line. Returns them
-/// joined with spaces, oldest first.
-#[cfg(feature = "fts")]
-fn doc_comment_above(source: &str, line_starts: &[usize], line_start: u32) -> String {
-    let start_idx = line_start.saturating_sub(1) as usize;
-    let mut collected = Vec::new();
-    let mut idx = start_idx;
-    while idx > 0 {
-        idx -= 1;
-        let Some(line) = nth_line(source, line_starts, idx).map(str::trim) else {
-            break;
-        };
-        if line.is_empty() || !COMMENT_MARKERS.iter().any(|m| line.starts_with(m)) {
-            break;
-        }
-        collected.push(line);
-    }
-    collected.reverse();
-    collected.join(" ")
-}
-
 /// Backfills `body`/`doc_comment` FTS text for every node in `for_each_node`,
 /// re-reading a file's source only when the path changes — same shape as
 /// `stream_vector_chunks`, kept separate rather than generalized because
@@ -718,17 +681,6 @@ fn update_fts_text(
     stream_fts_text(root, &excluded_paths, storage, |f| {
         storage.for_each_node_in_paths(paths, f)
     })
-}
-
-#[cfg(any(feature = "vector", feature = "fts"))]
-fn source_line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(
-            source
-                .char_indices()
-                .filter_map(|(index, ch)| (ch == '\n').then_some(index + ch.len_utf8())),
-        )
-        .collect()
 }
 
 #[cfg(any(feature = "vector", feature = "fts"))]
