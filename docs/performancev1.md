@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary (Post-Optimization `b971593`)
 
-1. **Compact Binary Footprint**: All release tiers remain well under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta).
+1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) tiers remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2.
 2. **`kubernetes/kubernetes` (`383 MiB` / `32,124` files) — 21× Faster & 33× Smaller DB**:
    - **Standalone (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
    - **Custom (`weave-custom`)**: Indexed `18,926` files (`211,159` symbols) in **`2m00.56s` (`120.51 s`)**, **`267.0 MiB`** peak RSS, and **`399.2 MiB`** `.weave/graph.db`.
@@ -29,6 +29,8 @@ Built with `cargo build --release -p weave-graph-cli --no-default-features ...` 
 | **Standard (`team`)** | `--no-default-features --features team` | `14,104,104` | `13.45 MiB` | `+623.24 KiB` |
 | **Custom (`custom`)** | `--no-default-features --features custom` | `14,566,984` | `13.89 MiB` | `+1.05 MiB` |
 | **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` | `13.92 MiB` | `+1.08 MiB` (`+28.19 KiB` over `custom`) |
+
+These are 8-language builds. `release.yml` builds without `--no-default-features`, so the published archives include the extended languages; their measured sizes are in §11.2.
 
 ---
 
@@ -176,3 +178,440 @@ Evaluated on a pinned multi-language ground-truth corpus (Rust: `auth.rs`, `bill
 ## 7. Remaining Observation (Future Work)
 
 - **FTS5 Peak RSS in `custom` (`torvalds/linux`)**: Even with `edges.spill`, `content='nodes'`, and `vec_chunks` gated, `weave-custom` still spends **`224.5 s`** (`optional_ms`, `42.8%` of wall-clock) and **`1,261.4 MiB`** peak RSS populating `symbol_fts` across `1,363,307` symbol bodies/docstrings. Streaming `symbol_fts` in smaller transaction batches (with explicit FTS5 `automerge` / `crisismerge` tuning) is the clearest remaining lever to bring `1.3M+`-symbol `custom` RSS closer to `core`'s `307.8 MiB`.
+
+---
+
+## 8. Per-Request Agent Token Usage (Phase 18 harness, 2026-12-18)
+
+These numbers come from `crates/weave-graph-cli/tests/token_harness.rs`, run on the 6-vCPU Linux VM with a debug build and `--features team` (the release `weave` feature set). Token counts do not depend on the build profile. The run used the final Phase 18 code, including the 8,000-token default ceiling and the one-hop `trace_calls` default.
+
+```bash
+cargo test -p weave-graph-cli --features team --test token_harness -- --include-ignored --nocapture
+```
+
+**How it was measured**
+- **Tokenizers.** Counts come from two offline BPE tokenizers, `cl100k_base` and `o200k_base` (`tiktoken-rs`, dev-dependency only). No offline tokenizer matches Claude's, so treat both as proxies.
+- **Tasks.** Each task is one function or method whose name is unique in its corpus, picked evenly across files.
+- **"Without weave" baselines.**
+  - "Read one function" means reading the whole file.
+  - "Who calls it" means `grep -rn <name>` output (one-hop, lexical mentions).
+  - "Orient on it" means both of those.
+- **"With weave" equivalents.**
+  - "Read one function" is `weave_file_api` plus a read of only the symbol's span.
+  - "Who calls it" is `weave_trace_calls`, measured at its default depth 1 and at depth 2.
+  - "Orient on it" is `weave_explore`.
+- **Percentages.** "Fewer tokens" is `1 − ratio`, where the ratio is the median across tasks of (weave tokens ÷ baseline tokens), computed per task.
+- **Not counted.** File reads are raw text; the line-number prefixes an agent's file-read tool adds are excluded.
+
+### 8.1 Tokens per Task (median, cl100k / o200k)
+
+| Corpus | Task | Without weave (calls) | With weave (calls) | Median weave / without | Fewer tokens |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| This workspace's `crates/` (40 tasks) | Read one function | `3126 / 3147` (1) | `832 / 832` (2) | `0.24` | `76%` |
+| | Who calls it, depth 1 (default) | `106 / 109` (1) | `145 / 150` (1) | `0.92` | `8%` |
+| | Who calls it, depth 2 | `106 / 109` (1) | `562 / 594` (1) | `3.52` | `−252%` (3.5× more) |
+| | Orient on it | `3812 / 3836` (2) | `1843 / 1890` (1) | `0.47` | `53%` |
+| Parse fixtures, one small file per language (18 tasks) | Read one function | `57 / 60` (1) | `108 / 110` (2) | `1.53` | `−53%` (1.5× more) |
+| | Who calls it (either depth) | `26 / 26` (1) | `28 / 28` (1) | `1.13` | `−13%` |
+| | Orient on it | `120 / 120` (2) | `196 / 196` (1) | `1.77` | `−77%` |
+
+**Median `weave_impact_radius` response (callers):** `390` cl100k tokens on the workspace, `14` on the fixtures.
+
+**Paid on every request** (the client's prompt cache discounts it): the `initialize` `instructions` text is `128` cl100k / `129` o200k tokens, and the `tools/list` definitions are `1,064` cl100k / `1,106` o200k. Together that is about `1.2k` tokens. Before the Phase 18 tool changes (before `weave_working_tree_impact`, the `docs`, `focus`, `direction` and `offset` arguments, and the small-file hint) the same two items were `109` and `923`. The harness fails if `tools/list` exceeds `2,000` or `instructions` exceeds `200` tokens.
+
+**Findings**
+- **Real source files:** signatures plus a span read use about a quarter of the tokens of a full-file read (`76%` fewer), and `weave_explore` replaces two calls with one at about half the tokens (`53%` fewer). For scale, the two medians differ by about `2.3k` tokens for one function read, against the roughly `1.2k` fixed cost above.
+- **Tiny files:** reading the whole file is cheaper than any weave call (`1.1×` to `1.8×` more tokens through weave). The `instructions` text now tells agents so.
+- **"Who calls it":** at the default one hop, `weave_trace_calls` is about `8%` smaller than a lexical `grep` and carries call-resolved edges rather than text matches. Two hops return `3.5×` the tokens of the `grep`; it carries more information (transitive), but it is not the smaller answer, which is why the default is one hop.
+
+**Limitations.**
+- The two corpora are this repository (40 tasks) and one small file per language (18 tasks), on one machine.
+- The baselines are idealized: a real agent's `grep` and file reads add line numbers and context, and an agent may read more than one file.
+- Both tokenizers are proxies for the model's own.
+- The workspace corpus grows as the repository does, so a rerun will not reproduce these exact medians; the fixture corpus is fixed.
+- The numbers measure response size, not whether an agent answers correctly (see the evaluation plan, P18.13–P18.19).
+
+### 8.2 Token-Estimate Accuracy (`max_tokens` budgets)
+
+The table compares each estimator against the larger of the two BPE counts, over every measured text (282 workspace samples).
+
+| Estimator | Upper bound in | Median estimate / BPE | Min | Max |
+| :--- | ---: | ---: | ---: | ---: |
+| Whitespace words (the previous `estimate_tokens`) | `0/282` | `0.24` | `0.09` | `0.69` |
+| `bytes / 4` | `47/282` | `0.88` | `0.72` | `1.38` |
+| `bytes / 3` | `279/282` | `1.17` | `0.95` | `1.84` |
+| **2.5 bytes + 1 per line (shipped `estimate_tokens`)** | `282/282` | `1.45` | `1.22` | `2.34` |
+
+On the fixtures (128 samples) the shipped estimate was also an upper bound in `128/128` (median `1.50`, min `1.02`). The harness asserts this on every run. The previous whitespace count was below both BPE counts in every sample, so a `max_tokens: N` budget used to return about `4×N` real tokens at the median; now a budget is not exceeded in real tokens, at the cost of shedding about `1.5×` more than strictly needed at the median.
+
+---
+
+## 9. Multi-Repo Federation: `weave link` Performance (2026-12-18)
+
+This section measures the `federation` feature (`weave link`, `query-federated`, `report-federated`, `check-contracts`) on a real multi-service project: [`spring-petclinic-microservices`](https://github.com/spring-petclinic/spring-petclinic-microservices) at commit `68549f1` (2026-12-16). Each of its eight Java services was copied into its own directory with its own `.weave/`, indexed, and linked pairwise, which is the layout `weave init --mode multiple` is for.
+
+```bash
+cargo build --release -p weave-graph-cli --features team
+QUERY_SYMBOL='CustomersServiceClient::getOwner' \
+DRIFT_FILE=src/main/java/org/springframework/samples/petclinic/visits/DriftProbe.java \
+DRIFT_BODY='package org.springframework.samples.petclinic.visits; public class DriftProbe { public String probe() { return null; } }' \
+RUNS=5 scripts/bench_federation.sh <the eight spring-petclinic-*-service/gateway/server directories>
+```
+
+**Conditions.** Release `weave` (`--features team`, the shipped feature set) built from the Phase 18 working tree. Linux 6.8, 6 vCPU, GNU `time` for wall-clock and peak RSS. The host is shared with other workloads: load average was `6.03` at the start of run 1 and `4.95` at the start of run 2 on 6 cores, so every absolute time below is inflated and noisy. Repeatable steps are medians of 5.
+
+### 9.1 Each Service as Its Own Repo (cold index, run 1)
+
+| Service (own repo) | Source files | Symbols | Cold index (ms) | Peak RSS (MiB) | `graph.db` (KiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `api-gateway` | 70 | 4,703 | 808 | 22 | 3,480 |
+| `customers-service` | 25 | 129 | 122 | 11 | 272 |
+| `genai-service` | 19 | 107 | 225 | 12 | 928 |
+| `vets-service` | 17 | 86 | 112 | 11 | 212 |
+| `visits-service` | 14 | 81 | 120 | 11 | 212 |
+| `config-server` | 6 | 22 | 115 | 9 | 156 |
+| `discovery-server` | 4 | 20 | 78 | 8 | 148 |
+| `admin-server` | 4 | 26 | 77 | 8 | 148 |
+
+Symbol counts are derived from the composite node counts in §9.2 (the gateway's `4,703` also matches `weave status`). The gateway dominates because it bundles front-end JavaScript libraries alongside its `18` Java files.
+
+### 9.2 `weave link` per Pair
+
+All 28 pairs of the 8 services were linked. Representative pairs (all pairs are in the script's output):
+
+| Pair | Composite nodes | Repo-local edges | Cross-repo edges | Cycles | Link, run 1 / run 2 (ms) | Peak RSS (MiB) | Federated db (KiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `api-gateway` + `customers-service` | 4,832 | 164 | 18 | 1 | 1,985 / 2,164 | 21 | 2,500 |
+| `api-gateway` + `genai-service` | 4,810 | 83 | 38 | 0 | 2,299 / 1,762 | 20 | 2,860 |
+| `api-gateway` + `vets-service` | 4,789 | 92 | 0 | 0 | 2,028 / 2,431 | 21 | 2,460 |
+| `customers-service` + `vets-service` | 215 | 110 | 2 | 1 | 529 / 583 | 10 | 252 |
+| `customers-service` + `genai-service` | 236 | 101 | 3 | 1 | 725 / 788 | 13 | 616 |
+| `vets-service` + `visits-service` | 167 | 35 | 0 | 0 | 448 / 353 | 11 | 216 |
+| `genai-service` + `visits-service` | 188 | 26 | 2 | 0 | 466 / 490 | 12 | 480 |
+| `config-server` + `discovery-server` | 42 | 0 | 0 | 0 | 417 / 378 | 9 | 156 |
+
+| Across all 28 pairs | Run 1 | Run 2 |
+| :--- | ---: | ---: |
+| Total link time, all pairs back to back | `27.0 s` | `23.2 s` |
+| Median pair | `453 ms` | `445 ms` |
+| Fastest / slowest pair | `267 ms` / `4,127 ms` | `240 ms` / `2,431 ms` |
+| 7 pairs that include `api-gateway`: median (range) | `2,299 ms` (`1,985`–`4,127`) | `2,035 ms` (`1,739`–`2,431`) |
+| The other 21 pairs: median (range) | `417 ms` (`267`–`725`) | `410 ms` (`240`–`788`) |
+| Peak RSS, any pair | `21 MiB` | `21 MiB` |
+
+- **Memory is small.** No pair exceeded `21 MiB` peak RSS. Each pair writes a federated database of `156` KiB to `2.8` MiB into both repos' `.weave/federation/`.
+- **Time follows source size.** Pairs without the gateway take roughly `0.3`–`0.8 s`; pairs with it take roughly `1.7`–`2.4 s`. The `4,127 ms` result in run 1 (`api-gateway` + `discovery-server`) did not repeat: the same pair took `1,888 ms` in run 2, so it is host noise.
+- **Linking costs about twice the indexing it builds on.** Across the 28 pairs (run 1), link time was `1.35`–`4.66×` the sum of the two repos' cold index times, median `1.92×`. This matches how `crates/weave-graph-cli/src/federation.rs` works: `weave link` loads both `graph.db` files and then re-parses both repos' raw source (`parse_all`) to retry unresolved references against the other repo, then writes the composite graph into both repos.
+- **Cross-repo edges are name matches, not HTTP calls.** The services talk over REST, so the edges found (`gateway`+`customers` `18`, `gateway`+`genai` `38`, `gateway`+`visits` `7`, `config-server`+`genai` `8`, a few `2`–`3`) come from short-name resolution against same-named classes and methods. Read them as "names that collide or are shared", not as service dependencies.
+- **Cycle counts include cycles inside one repo.** `customers-service` reports `1` cycle in every pair it is in, even with `0` cross-repo edges, because the cycle is inside that service.
+
+### 9.3 Linking Does Not Run Incrementally
+
+After adding one new file to `visits-service`, an incremental index of that repo took `87` ms (run 1) and `127` ms (run 2), but relinking it with `genai-service` took `452` ms and `374` ms, the same order as the first link (`466` ms and `490` ms). So today a one-file edit costs a full re-parse and re-compose per linked partner.
+
+For `N` repos linked pairwise that is `N(N-1)/2` links: `28` pairs here, `23`–`27` s in total. After editing one service, refreshing its links means `N-1` relinks (`7` here).
+
+### 9.4 Federated Reads and Contract Checks
+
+Measured on the `api-gateway` + `customers-service` pair; times include process start.
+
+| Step | Run 1 (ms) | Run 2 (ms) | Peak RSS (MiB) |
+| :--- | ---: | ---: | ---: |
+| `query-federated "callers(CustomersServiceClient::getOwner)"` | `18` | `17` | `6` |
+| `query-federated "impact(CustomersServiceClient::getOwner)"` | `29` | `28` | `7` |
+| `report-federated` | `53` | `48` | `10` |
+| `check-contracts`, no drift (consumer `api-gateway`, 7 linked providers) | `196` | `171` | `12` |
+| `check-contracts --diff`, drift in `visits-service` (consumer `genai-service`) | `297` | `305` | `17` |
+
+- **Reads are cheap.** Federated queries and the canvas report answer in tens of milliseconds because they read the persisted composite graph and never re-parse.
+- **`check-contracts` re-parses each linked provider**, so it scales with the providers' source size, not with the consumer's.
+- **Drift detection was verified, not assumed.** After adding a new public class to `visits-service`, `check-contracts --diff` from `genai-service` reported `+ ADDED: class DriftProbe` and `+ ADDED: method DriftProbe::probe`. The exit code is `0` under the default `staleness_policy = "warn"` and `1` under `"strict"`.
+
+### 9.5 Limitations
+
+- **Small corpus.** The services have `4`–`70` files and `20`–`4,703` symbols. Link time at larger sizes (hundreds of thousands of symbols per repo) is not measured here, and the `~2×` ratio is observed only in this range.
+- **Two runs on a loaded shared host.** Total link time differed by `14%` between runs, and the largest single-pair difference was `2.2×`. Treat each figure as an order of magnitude, not a precise benchmark.
+- **Java only**, one project, one machine, one binary.
+- **Cross-repo edge counts reflect naming**, as explained above, not real service coupling.
+- **Symbol counts per service are derived**, not read from `weave status`, except for the gateway.
+
+---
+
+## 10. Independent Ground-Truth Evaluations (P18.13–P18.18, 2026-12-18)
+
+Each evaluation below uses ground truth the code under test cannot influence, states its sample size, and names the command that reproduces it, per the rules in the evaluation plan (`docs/impl.md` §18). The gaps they found are reported as found, not fixed here; their root causes were identified later and are tracked as Phase 19 (`docs/impl.md` §19, baseline in §11 below).
+
+### 10.1 Call-Graph Accuracy Against Compiler-Precise Edges (P18.13)
+
+```bash
+rustup component add rust-analyzer
+cargo test -p weave-graph-cli --features federation --test call_graph_accuracy -- --ignored --nocapture
+```
+
+Ground truth comes from `rust-analyzer scip crates/weave-graph-core`, decoded independently of weave's own edge resolution. SCIP has no "this is a call" role bit and this project's minimal decoder doesn't read `SymbolInformation.kind` either (guessing its protobuf enum ordinals without the spec in hand risked a silently wrong filter), so `extract_precise_edges`'s existing `"CALLS_EXACT"` label is really "a precise symbol reference" — it also matches type, field and import references, not only calls. Two ground-truth scopes are reported: that label as-is (`all precise references`), and the same set narrowed to targets that are themselves functions or methods using weave's own node *kind* classification (`callable targets only`) — a different, much simpler capability than the edge resolution under test.
+
+| Edge set | Ground-truth scope | Predicted | Ground truth | Matched | Precision | Recall |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| All weave edges (exact + heuristic) | all precise references | 306 | 1138 | 91 | 0.30 | 0.08 |
+| All weave edges (exact + heuristic) | callable targets only | 306 | 135 | 85 | 0.28 | 0.63 |
+| Exact-confidence weave edges only | all precise references | 182 | 1138 | 77 | 0.42 | 0.07 |
+| Exact-confidence weave edges only | callable targets only | 182 | 135 | 71 | 0.39 | 0.53 |
+
+**Limitations**: pairs compare short (unqualified) symbol names, so two methods of the same name on different types are indistinguishable on both sides; one crate (`weave-graph-core`), one corpus; the "all precise references" recall (0.07–0.08) looks much worse than it is because most of that ground truth isn't calls at all — the "callable targets only" row (recall 0.53–0.63) is the fairer read.
+
+### 10.2 Phantom-Symbol Check: False Positives and Recall (P18.14)
+
+```bash
+cargo build --release -p weave-graph-cli --features federation
+scripts/eval_phantom_symbols.sh crates/weave-graph-cli/src
+```
+
+False-positive rate: `weave verify` run over every file of a real, unmodified corpus (`weave-graph-cli/src`, 1,203 indexed symbols). On compiling code every "unresolved reference" finding is a false positive for "this symbol doesn't exist" by definition — the code compiles.
+
+| Metric | Value |
+| :--- | ---: |
+| Indexed symbols | 1203 |
+| `phantom_symbols` findings on clean code (all false positives) | 2526 |
+
+Recall: six real, already-existing call sites in `blast.rs` were mutated one at a time (identifier → nonexistent / near-miss / wrong-module-path), `weave verify --file` was run, and the mutation was reverted.
+
+| Class | Recall |
+| :--- | ---: |
+| nonexistent | 1/2 |
+| near_miss | 1/2 |
+| wrong_module_path | 2/2 |
+
+**Finding, not fixed here**: two mutations were not flagged at all — `capped_list` → `capped_list_zzz_missing` (nonexistent) and `capped_list` → `caped_list` (near-miss, one letter dropped). **Root cause (found in Phase 19, replacing an earlier "too lenient toward near-matches" guess)**: both mutated call sites are arguments of `format!(...)` (`blast.rs`, the changed-files line and the folded-module line). The Rust extractor records no calls inside macro arguments, so neither name ever reached the phantom check (P19.2, GRAPH-02).
+
+**Limitations**: n=2 mutations per class, one file, one language (Rust); the false-positive baseline is one corpus, not a representative sample across languages.
+
+### 10.3 Test-Selection Recall for Blast (P18.15)
+
+```bash
+cargo test -p weave-graph-cli --test test_selection_recall -- --ignored --nocapture
+```
+
+Five small, real mutations were applied one at a time to `weave-graph-core` (each in a function this session wrote tests for), each committed as a clean baseline then left uncommitted. `weave_working_tree_impact`'s `candidate_tests` is the prediction; a real `cargo test` run after the same mutation is the ground truth.
+
+| File | Real failing tests | Predicted candidates | Matched |
+| :--- | ---: | ---: | ---: |
+| `changes.rs` (test-path matcher) | 1 | 0 | 0 |
+| `doc_comment.rs` (sentence stops) | 1 | 2 | 0 |
+| `doc_comment.rs` (summary cap) | 2 | 0 | 0 |
+| `csr.rs` (hop count) | 3 | 3 | 3 |
+| `doc_comment.rs` (comment-run stop) | 2 | 2 | 0 |
+
+Overall recall: 3/9 (0.33).
+
+**Finding, not fixed here**: the `csr.rs` row reached perfect recall, proving the mechanism works end to end. **Root cause of the misses (found in Phase 19; the earlier "only one of several same-file callers resolved" diagnosis was wrong)**: the failing tests reach the mutated code only through calls inside assertion macros — `assert_eq!(summary(...), ...)` in `doc_comment/tests.rs` and `assert!(is_test_path(...))` in `changes/tests.rs`. The Rust extractor records no calls inside macro arguments, so those tests have no caller edge at all. This also explains the `changes.rs` row, previously left unexplained (P19.2, GRAPH-02).
+
+**Limitations**: one crate, five hand-picked (not random or adversarial) mutations; "recall" here means the predicted set as a whole, not per-mutation.
+
+### 10.4 Answer Sufficiency Without an LLM Judge (P18.16)
+
+```bash
+cargo test -p weave-graph-cli --test answer_sufficiency
+```
+
+Runs in normal CI: fast, deterministic, no LLM, no process spawning beyond the `weave` binary. For every uniquely-named function in the parse fixtures (18 symbols), ground truth is re-derived independently of weave's own fields: the literal declaration line read from disk (never `Node.signature`), and a lexical `name(` scan of the corpus (never weave's own edges).
+
+| Question | Answerable from tool output alone |
+| :--- | ---: |
+| Signature matches the real declaration line | 18/18 |
+| Caller presence matches a lexical scan of the rest of the corpus | 13/18 |
+| Callee presence matches a lexical scan of the function body | 9/18 |
+
+**Limitation**: caller/callee ground truth is a lexical `name(` scan, not a parser — it both over- and under-counts relative to true call sites, so the 13/18 and 9/18 figures are noisy proxies, not a precision/recall claim. The clean 18/18 on signatures is more load-bearing: it confirms the extractor's `signature` field is a faithful transcription of the real declaration on this corpus.
+
+### 10.5 Hunk-vs-File Blast Shrink Over Real History (P18.18)
+
+```bash
+# needs a full git clone (history), not the bare working copy
+cargo build --release -p weave-graph-cli --features team
+scripts/eval_blast_history.sh <path-to-a-full-clone-of-this-repo> 15
+```
+
+For each of the last 15 non-merge commits touching `crates/` in this repository's own history, the commit was checked out into a `git worktree`, indexed at that exact commit (enabling hunk precision), and `weave blast --base <parent>` was run twice: once as indexed, once with `.weave/last_indexed_sha` corrupted (forcing the pre-Phase-18 file-level fallback) — same repo, same diff, only the precision mode differs.
+
+| Metric | Value |
+| :--- | ---: |
+| Commits sampled | 15 |
+| Hunk-precision impacted symbols, summed | 5,626 |
+| File-level impacted symbols, summed | 15,913 |
+| Overall reduction | 65% |
+| Commits where hunk ≤ file held | 15/15 |
+| Commits that actually reached hunk precision (rest fell back to file-level) | 14/15 |
+
+Per-commit reduction ranged from 29% to 93%. The one commit that fell back to file-level still satisfied hunk ≤ file (both runs reported "file"), so the size invariant held on every sampled commit, not just the ones that reached hunk mode.
+
+**Limitations**: 15 commits from one repository's history, one evaluator run (no repeats, unlike §9); "hunk ≤ file" is a structural invariant checked here, not an accuracy claim about which symbols are truly impacted.
+
+### 10.6 Agent-Adoption Protocol (P18.17) — Built, Not Run
+
+```bash
+export ANTHROPIC_API_KEY=...
+weave index --path <repo>
+scripts/eval_agent_adoption.py --repo <repo> --model <model-id> --dry-run   # review first, no cost
+scripts/eval_agent_adoption.py --repo <repo> --model <model-id> --yes      # real, billed calls
+```
+
+`scripts/eval_agent_adoption.py` runs a small fixed set of real coding tasks twice against a real model — once with the weave MCP tools available, once with only a plain `read_file` tool — over several repeats, and reports pass rate, median API-reported input tokens, median tool calls, and the weave-tool share, per task and variant.
+
+This evaluation was **not run**: every call it makes is a real, billed request to the Anthropic API, and the user explicitly chose to have the script built and reviewed rather than executed. What was verified at zero cost:
+
+- The script's own `WeaveMcp` client was run for real against `weave serve --mcp` on an indexed checkout of this repository: it discovered all 10 tools the `team` build exposes and correctly called `weave_file_api` and `weave_trace_calls`.
+- The three worked-example tasks' expected answers were checked against real tool output from that same run (not merely asserted): the `edge_confidence` signature task matched verbatim; the original caller-lookup task was replaced after discovering, live, that `weave_trace_calls` only surfaced a same-crate test caller of `touched_by_ranges` and missed its real cross-crate caller in `blast.rs` — a third genuine call-graph gap, alongside the ones in §10.2 and §10.3, not fixed here. Root cause (Phase 19): `blast.rs` imports it with `use weave_graph_core::changes::{…}`, and Rust imports from a sibling workspace crate are treated as external, so the call is recorded as unresolved with no edge (P19.1, GRAPH-01). The replacement task (`strip_markers` → `doc_summary_above`, a same-file call) resolves cleanly.
+- `--dry-run` prints the task list and a worst-case API-call count with no network access, so a maintainer can review exactly what would run and roughly what it would cost before spending anything.
+
+**Limitations**: a worked example of three tasks against this repository, not a general benchmark; "pass" is a literal substring match against an author-asserted expected answer, not independently re-derived (the other P18 evaluations use independent ground truth — this one is inherently about the model's behavior, which has no independent ground truth to check against); never run in CI, by design.
+
+## 11. Phase 19 Baseline (2026-12-18)
+
+Measured before any Phase 19 change; the Phase 19 exit gate (`docs/impl.md` §19, P19.16) compares against these numbers. Same VM as above, which is shared with other projects: every timing here is a single run with load not recorded, so treat it as indicative only. Issue IDs refer to `docs/issues.md`.
+
+### 11.1 This Repository's Own Index
+
+```bash
+cargo build --release -p weave-graph-cli --features team
+weave init --mode single && weave index        # in a checkout of 5abd851
+python3 -c "import sqlite3; c = sqlite3.connect('.weave/graph.db'); \
+  print(c.execute('SELECT name, SUM(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC LIMIT 8').fetchall())"
+```
+
+| Measurement | Value |
+| :--- | ---: |
+| `.weave/graph.db`, full index as built | `43,802,624` B (`41.77 MiB`) |
+| `nodes` / `edges` / `unresolved_refs` rows | `4,088` / `21,869` / `6,590` |
+| `symbol_fts_data` | `25,251,840` B (`24.08 MiB`, 58% of the file) |
+| `nodes` table | `4,743,168` B (`4.52 MiB`) |
+| Free pages after the full index | `2,128` of `10,694` (19.9%) |
+| After `VACUUM` | `33.13 MiB` (−21%) |
+| After FTS5 `optimize` + `VACUUM` | `33.08 MiB` (no further gain) |
+| Stored signature bytes, all nodes | `4,302,534` |
+| … of which three `coverage.json` key nodes | `4,067,105` (94.5%; largest `3,090,578` characters) |
+| Same tree re-indexed without `coverage.json` | `6.55 MiB` DB, `4,065` nodes, `233,681` signature bytes, `symbol_fts_data` `1,134,592` B |
+| Index time / peak RSS of that re-index | `1.56 s` / `51,200 KB` (`/usr/bin/time`, single run) |
+
+`coverage.json` is a tracked, generated llvm-cov report (REPO-01). It inflates the index because JSON keys store their whole value as the signature (PERF-G17) and every nested key re-indexes its subtree as FTS `body` (PERF-G18).
+
+### 11.2 Shipped Release Archives and Grammar Sizes
+
+```bash
+gh release download v1.0.1 -p 'weave-v1.0.1-x86_64-unknown-linux-gnu.tar.gz' -p 'weave-custom-v1.0.1-x86_64-unknown-linux-gnu.tar.gz'
+tar xzf <archive> && stat -c %s weave        # macOS: stat -f %z
+```
+
+| Published `v1.0.1` (`x86_64-unknown-linux-gnu`) | Archive | Unpacked binary |
+| :--- | ---: | ---: |
+| `weave` (`team`, Cargo defaults on) | `6,127,551` B | `46,674,280` B (`44.51 MiB`) |
+| `weave-custom` (`custom`, Cargo defaults on) | `6,348,495` B | `47,135,176` B (`44.95 MiB`) |
+
+Both are inside plan §7's `< 50 MiB` extended target. CI's `artifact-sizes` report (run `50279582013`, `rustc 1.100.1`) measured `core` `13,584,680` B, `fts` `13,622,952` B, `vector` `13,738,344` B, `slm` `13,691,624` B and `lang-extended` `46,115,208` B; only `core` is gated (`<= 15,728,640` B), so nothing gates what ships (RELEASE-02).
+
+Grammar sizes are code + data from `size -t` on each compiled `libtree-sitter-*.a` in a release build's `target/release/build/` — an upper bound on what LTO links, not an exact per-grammar share of the binary. 28 grammar libraries were located; together they are `39.19 MiB`:
+
+| Grammar | Code + data | Tier |
+| :--- | ---: | :--- |
+| C# | `5.06 MiB` | `lang-extended` |
+| Scala | `3.71 MiB` | `lang-extended` |
+| Haskell | `3.62 MiB` | `lang-extended` |
+| Swift | `3.50 MiB` | `lang-extended` |
+| Kotlin | `3.25 MiB` | `lang-extended` |
+| C++ | `3.25 MiB` | core |
+| TypeScript (incl. TSX) | `2.71 MiB` | core |
+| SQL | `2.32 MiB` | `lang-extended` |
+| Ruby | `1.99 MiB` | `lang-extended` |
+| PHP | `1.94 MiB` | `lang-extended` |
+
+The eight core grammars total `9.02 MiB` and the `lang-extended` ones `30.17 MiB`, consistent with CI's measured `lang-extended` − `core` binary difference of `31.02 MiB`.
+
+### 11.3 Unresolved References (Input to the Phantom Check)
+
+From the re-index in §11.1 (`unresolved_refs` table): `6,625` rows, `6,566` of them from `.rs` files. The most frequent Rust names are `map` (172), `new` (165), `to_string` (154), `iter` (142), `collect` (135), `path` (133), `Some` (131), `unwrap` (130), `join` (111), `clone` (104), `Storage` (84), `Path` (84), `filter` (77), `Ok` (76) and `len` (70) — mostly standard-library methods no type-free resolver can judge (GRAPH-03). `508` Rust rows name a symbol that does exist in the graph; that count mixes sibling-crate imports blocked as external (confirmed: `touched_by_ranges`, `Hunks` and `is_test_path` in `blast.rs`, and `Storage`; GRAPH-01) with member calls past the heuristic-candidate cap, and the two were not separated. No non-test source reads a dependency manifest (`Cargo.toml`, `package.json`, `pyproject.toml`), despite the phantom finding's message.
+
+### 11.4 Limitations
+
+One repository's own index, one VM, single runs with load not recorded. The grammar table is static-library size, not linked size. The `508` figure above is an upper bound on GRAPH-01's reach, not a measurement of it.
+
+## 12. Phase 19 Fix Verification (2026-12-19)
+
+P19.1–P19.7 (call-graph accuracy and index footprint) were built and verified; the exit gate (P19.16) re-runs the Phase 18 evaluations each fix targeted. Numbers below are before (§10/§11, 2026-12-18) vs. after (same commands, same VM, 2026-12-19) on the identical corpus. `cargo fmt --check`, `cargo clippy --all-targets` (default and `--all-features`) and the full test suite (both configs) all pass; new regression tests cover each fix directly (`resolve/tests.rs`, `extract/rust/tests.rs`, `verify/tests.rs`, `query_vm/tests.rs`, `index/tests.rs`).
+
+### 12.1 What Changed
+
+- **P19.1 — Sibling workspace-crate imports resolve as internal**: `crate_root_matches` (`resolve.rs`) additionally treats a candidate's file as matching a `use`'s root segment when the path component right before `/src/` equals that segment, hyphens read as underscores — generic over any Cargo-style crate layout, not hardcoded to this repository's own crate names.
+- **P19.2 — Calls inside macro arguments are recorded**: `record_macro_token_calls` (`extract/rust.rs`) walks a macro's token tree; an `identifier` token immediately followed by a `token_tree` sibling is call-shaped and recorded as a heuristic free call, for every macro (not a fixed list), recursing into nested groups.
+- **P19.3 — Phantom check separates noise from real findings**: a 90-entry Rust std/prelude allowlist (`RUST_STD_PRELUDE`, `verify.rs`) is excluded from `phantom_symbols` findings on Rust files as a recognized non-issue; the finding message no longer claims an unchecked "declared dependencies" check.
+- **P19.4 — Bounded signatures**: `extract/util.rs`'s `collapse_and_cap` bounds every grammar-based extractor's signature at 2,000 characters.
+- **P19.5 — Bounded/skipped FTS text for data files**: `index.rs` skips FTS `body` entirely for JSON/YAML/TOML/properties nodes and caps any other body at 4,000 characters; the four query-VM data-file extractors (JSON, YAML, TOML, properties) now share `first_line_capped` (`extract/util.rs`) instead of each building an unbounded first-line signature independently — this, not the generic extractor path, is what the measured 3 MB-signature case actually went through.
+- **P19.6 — Opt-in rebuild compaction**: `SqliteStorage::compact()` (`VACUUM`) runs on the rebuild file before promotion only when `WEAVE_COMPACT_REBUILD=1` is set — off by default, since the added index time on a large repository hasn't been measured and the plan calls for that measurement before enabling it.
+- **P19.7 — `coverage.json` untracked**: removed from the index (`git rm --cached`), added to `.gitignore`; history unchanged.
+
+### 12.2 Self-Index, Before vs. After
+
+Same command as §11.1 (`weave init --mode single && weave index`), same working tree — `coverage.json` is still physically present (untracked, not deleted) to verify the fix neutralizes it rather than merely hiding it from the corpus.
+
+| Measurement | Before (§11.1) | After |
+| :--- | ---: | ---: |
+| `.weave/graph.db` | `41.77 MiB` | `7.01 MiB` (`-83%`) |
+| Max stored signature, any node | `3,090,578` characters | `366` bytes |
+| `symbol_fts_data` | `24.08 MiB` | `1.06 MiB` |
+| Nodes | `4,088` | `4,123` |
+
+### 12.3 P18.14 — Phantom-Symbol Check, Before vs. After
+
+```bash
+cargo build --release -p weave-graph-cli --features federation
+scripts/eval_phantom_symbols.sh crates/weave-graph-cli/src
+```
+
+| Metric | Before (§10.2) | After |
+| :--- | ---: | ---: |
+| False positives on clean code (1,203–1,207 indexed symbols) | `2,526` | `1,915` (`-24%`) |
+| Recall: nonexistent | `1/2` | `2/2` |
+| Recall: near_miss | `1/2` | `2/2` |
+| Recall: wrong_module_path | `2/2` | `2/2` |
+| **Overall recall** | `4/6` | `6/6` |
+
+Both mutations §10.2 found unflagged (`capped_list` → `capped_list_zzz_missing`, `capped_list` → `caped_list`) are now caught: both call sites are inside a `format!(...)` argument (P19.2 made them visible to begin with). The false-positive drop is the P19.3 prelude allowlist.
+
+### 12.4 P18.15 — Test-Selection Recall, Before vs. After
+
+```bash
+cargo test -p weave-graph-cli --test test_selection_recall -- --ignored --nocapture
+```
+
+| File (mutation) | Real failing | Before: predicted / matched | After: predicted / matched |
+| :--- | ---: | :--- | :--- |
+| `changes.rs` (test-path matcher) | 1 | 0 / 0 | 1 / 1 |
+| `doc_comment.rs` (sentence stops) | 1 | 2 / 0 | 5 / 1 |
+| `doc_comment.rs` (summary cap) | 2 | 0 / 0 | 0 / 0 |
+| `csr.rs` (hop count) | 3 | 3 / 3 | 6 / 3 |
+| `doc_comment.rs` (comment-run stop) | 2 | 2 / 0 | 7 / 2 |
+
+**Overall recall: 3/9 (0.33) → 7/9 (0.78).** Four of five rows went from a full or partial miss to a full match — the calls inside `assert!`/`assert_eq!` arguments that hid every one of these tests from the resolver (P19.2) were the dominant cause, confirming (not merely correcting) the P19.2 diagnosis in §10.3.
+
+**The "summary cap" row is still 0/0, for a different, newly-found reason — not the one `docs/impl.md`/§10.3 first gave.** Checked live against the rebuilt index: `weave query "callers(summary)"` correctly lists both `doc_comment/tests.rs:34` and `:55` as callers, so the call graph is not at fault here. This mutation changes `const SUMMARY_CHARS: usize = 160;`, a top-level `const` item — and the Rust extractor (`extract/rust.rs`) never indexes `const_item` nodes as symbols at all. `weave_working_tree_impact`'s "innermost symbol overlapping the hunk" step has no symbol to find, so `candidate_tests` is correctly empty for this specific hunk. This is registered as **GRAPH-04** (`issues.md`), scoped out of Phase 19 (indexing top-level constants is a new extraction feature, not a resolution fix), and `test_selection_recall.rs`'s own printed finding text was corrected to say this instead of repeating the earlier, disproven "same-file multi-caller" guess.
+
+### 12.5 P18.13 and P18.16 — Checked for Regressions
+
+```bash
+cargo test -p weave-graph-cli --features federation --test call_graph_accuracy -- --ignored --nocapture
+cargo test -p weave-graph-cli --test answer_sufficiency -- --nocapture
+```
+
+| Metric | Before | After |
+| :--- | ---: | ---: |
+| P18.13 recall, all edges, callable targets only | `0.63` | `0.94` |
+| P18.13 recall, exact-confidence only, callable targets only | `0.53` | `0.83` |
+| P18.16 signature / caller / callee agreement | `18/18` / `13/18` / `9/18` | unchanged |
+
+P18.13 indexes only `weave-graph-core`'s own source against `rust-analyzer scip` ground truth — a single-crate target, so this improvement is attributable to P19.2 (that crate's own tests and code use `format!`/`assert_eq!` throughout), not P19.1. P18.16 is unchanged, as expected: its fixture corpus (`weave-graph-parse/tests/fixtures/`) is one small file per language with no macro-heavy or cross-crate scenarios for P19.1/P19.2 to affect.
+
+### 12.6 Not Re-Run
+
+**P18.18** (hunk-vs-file blast shrink over repository history) was not re-run: none of P19.1–P19.7 touch blast's hunk-selection or size logic, and re-running it needs a fresh full git clone with the latest commits (the available one, `/root/ci-try`, predates this session's work). Left for a future measurement, not claimed either way.
+
+### 12.7 Limitations
+
+Single runs, one VM shared with other load, not re-measured for variance. P18.14/P18.15's own n (6 and 9) are unchanged and still small. GRAPH-04 was found by investigating a result, not by a planned check, so there may be other unindexed item kinds (`static`, type aliases) with the same gap, not yet looked for.

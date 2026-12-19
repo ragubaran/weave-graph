@@ -595,6 +595,44 @@ fn full_reindex_does_not_leak_a_doc_comment_onto_the_next_symbol() {
     assert_eq!(matched.symbol, "load_config");
 }
 
+// JSON extraction itself (`extract_json`) needs `lang-extended`; without
+// it `coverage.json` is not recognized as indexable at all, which this
+// test's own second assertion would otherwise wrongly read as a failure.
+#[cfg(all(feature = "fts", feature = "lang-extended"))]
+#[test]
+fn full_reindex_does_not_index_a_large_data_file_value_as_fts_text() {
+    let fx = Fixture::new();
+    // A JSON key's node spans its whole value — indexing that whole span
+    // as FTS body text, on top of an uncapped signature, is what let one
+    // real coverage.json blow a 6.55 MiB index up to 41.77 MiB (Phase 19,
+    // PERF-G18). A marker placed well past the signature cap must not be
+    // searchable: body text is suppressed for data files, and the
+    // (legitimately value-carrying) signature column is itself capped.
+    let filler = "x".repeat(3_000);
+    fx.write(
+        "coverage.json",
+        &format!("{{\"data\": \"{filler}unique_marker_past_the_cap\"}}"),
+    );
+    let files = fx.discovered_files(&["coverage.json"]);
+    full_reindex(fx.root(), &fx.weave_dir, &fx.active_db, &files).unwrap();
+
+    let storage = fx.storage();
+    assert!(
+        storage
+            .search_symbols("\"unique_marker_past_the_cap\"", 10, None)
+            .unwrap()
+            .is_empty(),
+        "a data-file value past the cap must not be searchable"
+    );
+    assert!(
+        !storage
+            .search_symbols("\"data\"", 10, None)
+            .unwrap()
+            .is_empty(),
+        "the key itself must still be indexed as a symbol"
+    );
+}
+
 #[cfg(feature = "fts")]
 #[test]
 fn incremental_reindex_updates_body_text_for_a_changed_node() {

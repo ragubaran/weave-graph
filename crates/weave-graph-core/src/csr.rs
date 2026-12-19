@@ -124,9 +124,19 @@ impl CompactCsr {
 /// (forward `csr`) and [`CsrGraph::callers_within`] (a reverse CSR) —
 /// identical hop-bounding logic, different adjacency to walk.
 fn bfs_within(csr: &CompactCsr, from_index: u32, max_hops: u32) -> RoaringBitmap {
+    bfs_within_many(csr, &[from_index], max_hops)
+}
+
+/// Multi-source BFS: a node is reached iff some seed reaches it within
+/// `max_hops`, so this equals the union of per-seed searches while
+/// visiting each node once.
+fn bfs_within_many(csr: &CompactCsr, seeds: &[u32], max_hops: u32) -> RoaringBitmap {
     let mut reached = RoaringBitmap::new();
-    reached.insert(from_index);
-    let mut frontier = vec![from_index];
+    let mut frontier: Vec<u32> = seeds
+        .iter()
+        .copied()
+        .filter(|&s| reached.insert(s))
+        .collect();
 
     for _ in 0..max_hops {
         let mut next = Vec::new();
@@ -299,6 +309,30 @@ impl CsrGraph {
         let from_index = from_index as u32;
         let reverse = self.build_reverse_csr();
         bfs_within(&reverse, from_index, max_hops)
+    }
+
+    /// Union of `reachable_within` over every seed, in one traversal.
+    /// Seeds missing from the graph are skipped.
+    pub fn reachable_within_many(&self, seeds: &[NodeId], max_hops: u32) -> RoaringBitmap {
+        bfs_within_many(&self.csr, &self.seed_indices(seeds), max_hops)
+    }
+
+    /// Union of `callers_within` over every seed, transposing the CSR once
+    /// instead of once per seed.
+    pub fn callers_within_many(&self, seeds: &[NodeId], max_hops: u32) -> RoaringBitmap {
+        let seeds = self.seed_indices(seeds);
+        if seeds.is_empty() {
+            return RoaringBitmap::new();
+        }
+        bfs_within_many(&self.build_reverse_csr(), &seeds, max_hops)
+    }
+
+    fn seed_indices(&self, seeds: &[NodeId]) -> Vec<u32> {
+        seeds
+            .iter()
+            .filter_map(|id| self.index_to_id.binary_search(id).ok())
+            .map(|idx| idx as u32)
+            .collect()
     }
 
     /// Transposes forward CSR only for the active caller traversal.

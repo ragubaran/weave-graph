@@ -101,6 +101,264 @@ fn handle_initialize() {
     let result = res.result.unwrap();
     assert_eq!(result["serverInfo"]["name"], "weave");
     assert_eq!(result["protocolVersion"], "2025-06-18");
+    let instructions = result["instructions"].as_str().unwrap();
+    for tool in [
+        "weave_file_api",
+        "weave_impact_radius",
+        "weave_trace_calls",
+        "weave_explore",
+        "weave_repo_map",
+        "weave_verify",
+        "weave_check_freshness",
+    ] {
+        assert!(
+            instructions.contains(tool),
+            "{tool} missing: {instructions}"
+        );
+    }
+    assert!(instructions.contains("few dozen lines"), "small-file hint");
+    assert!(
+        !instructions.contains(env!("CARGO_PKG_VERSION")),
+        "static text keeps the client prompt cache valid"
+    );
+}
+
+#[test]
+fn new_tool_arguments_are_parsed_from_the_call() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    let call = |name: &str, arguments: serde_json::Value| {
+        let msg = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments }
+        })
+        .to_string();
+        handler.handle_message(&msg).unwrap().result.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    let impact = call("weave_impact_radius", json!({"symbol": "run"}));
+    assert!(
+        impact.contains("impact_radius: run (0 symbols affected)"),
+        "callers is the default: {impact}"
+    );
+    let callees = call(
+        "weave_impact_radius",
+        json!({"symbol": "run", "direction": "callees"}),
+    );
+    assert!(
+        callees.contains("impact_radius: run [callees]"),
+        "{callees}"
+    );
+    let both = call(
+        "weave_impact_radius",
+        json!({"symbol": "run", "direction": "both"}),
+    );
+    assert!(both.contains("[callers+callees]"), "{both}");
+    let explore = call(
+        "weave_explore",
+        json!({"symbol": "run", "focus": "behavior"}),
+    );
+    assert!(explore.contains("file API"), "{explore}");
+    let cards = call("weave_file_api", json!({"paths": ["src/lib.rs"]}));
+    assert!(cards.contains("run [function] L1-10  fn run()"), "{cards}");
+}
+
+fn chain_node(symbol: &str, path: &str) -> Node {
+    Node {
+        id: 0,
+        repo_id: "test".to_string(),
+        path: path.to_string(),
+        symbol: symbol.to_string(),
+        kind: "function".to_string(),
+        line_start: 1,
+        line_end: 2,
+        signature: String::new(),
+    }
+}
+
+fn call_edge(source_id: u32, target_id: u32) -> weave_graph_core::Edge {
+    weave_graph_core::Edge {
+        id: 0,
+        source_id,
+        target_id,
+        kind: "CALLS_EXACT".to_string(),
+        weight: 1.0,
+        extractor: None,
+        resolution_kind: None,
+    }
+}
+
+fn call_text(handler: &McpHandler, name: &str, arguments: serde_json::Value) -> String {
+    let msg = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments }
+    })
+    .to_string();
+    handler.handle_message(&msg).unwrap().result.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn trace_calls_defaults_to_one_hop_and_honors_an_explicit_depth() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let a = storage.upsert_node(&chain_node("alpha", "a.rs")).unwrap();
+    let b = storage.upsert_node(&chain_node("bravo", "b.rs")).unwrap();
+    let c = storage.upsert_node(&chain_node("charlie", "c.rs")).unwrap();
+    storage.upsert_edge(&call_edge(a, b)).unwrap();
+    storage.upsert_edge(&call_edge(b, c)).unwrap();
+    let handler = McpHandler::new(storage).unwrap();
+
+    let one_hop = call_text(&handler, "weave_trace_calls", json!({"symbol": "alpha"}));
+    assert!(one_hop.contains("bravo"), "{one_hop}");
+    assert!(
+        !one_hop.contains("charlie"),
+        "default depth is 1: {one_hop}"
+    );
+
+    let two_hops = call_text(
+        &handler,
+        "weave_trace_calls",
+        json!({"symbol": "alpha", "depth": 2}),
+    );
+    assert!(two_hops.contains("charlie"), "{two_hops}");
+}
+
+#[test]
+fn omitted_max_tokens_gets_a_default_ceiling_only_when_output_is_oversized() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let hub = storage.upsert_node(&chain_node("hub", "hub.rs")).unwrap();
+    for i in 0..600 {
+        let leaf = storage
+            .upsert_node(&chain_node(
+                &format!("leaf_with_a_long_descriptive_name_{i:04}"),
+                &format!("modules/leaf_module_{i:04}.rs"),
+            ))
+            .unwrap();
+        storage.upsert_edge(&call_edge(hub, leaf)).unwrap();
+    }
+    let handler = McpHandler::new(storage).unwrap();
+    let ceiling = super::DEFAULT_MAX_TOKENS;
+
+    let capped = call_text(&handler, "weave_trace_calls", json!({"symbol": "hub"}));
+    assert!(crate::tools::estimate_tokens(&capped) <= ceiling, "capped");
+    assert!(
+        capped.contains("outgoing (600):"),
+        "totals survive: {capped}"
+    );
+    assert!(capped.contains("… and"), "truncation is explicit");
+
+    // An explicit budget is the caller's call, even above the ceiling.
+    let explicit = call_text(
+        &handler,
+        "weave_trace_calls",
+        json!({"symbol": "hub", "max_tokens": 1_000_000}),
+    );
+    assert!(crate::tools::estimate_tokens(&explicit) > ceiling);
+    assert!(!explicit.contains("… and"), "full chain: explicit budget");
+
+    // Output that already fits is returned untouched.
+    let small = call_text(
+        &handler,
+        "weave_trace_calls",
+        json!({"symbol": "leaf_with_a_long_descriptive_name_0007"}),
+    );
+    assert!(small.contains("hub"), "{small}");
+    assert!(!small.contains("… and"), "{small}");
+}
+
+#[test]
+fn file_api_docs_argument_reads_comments_only_with_a_repo_root() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "// Runs the job. Then stops.\nfn run() {}\n",
+    )
+    .unwrap();
+    let node = |line| Node {
+        line_start: line,
+        line_end: line,
+        ..chain_node("run", "src/lib.rs")
+    };
+    let build = || {
+        let mut storage = SqliteStorage::open_in_memory().unwrap();
+        storage.upsert_node(&node(2)).unwrap();
+        McpHandler::new(storage).unwrap()
+    };
+    let args = json!({"paths": ["src/lib.rs"], "docs": true});
+
+    let rooted = build().with_weave_dir(dir.path().join(".weave"));
+    let with_docs = call_text(&rooted, "weave_file_api", args.clone());
+    assert!(with_docs.contains("    Runs the job."), "{with_docs}");
+    let plain = call_text(&rooted, "weave_file_api", json!({"paths": ["src/lib.rs"]}));
+    assert!(!plain.contains("Runs the job."), "docs are opt-in: {plain}");
+
+    let unrooted = call_text(&build(), "weave_file_api", args);
+    assert!(unrooted.contains("docs unavailable"), "{unrooted}");
+    assert!(!unrooted.contains("Runs the job."), "{unrooted}");
+}
+
+#[test]
+fn working_tree_impact_needs_a_repo_root_and_reports_a_clean_tree() {
+    let no_root = McpHandler::new(setup_storage()).unwrap();
+    let msg = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "weave_working_tree_impact", "arguments": {} }
+    })
+    .to_string();
+    let result = no_root.handle_message(&msg).unwrap().result.unwrap();
+    assert_eq!(result["isError"], true, "{result}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "T"]);
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "init"]);
+
+    let rooted = McpHandler::new(setup_storage())
+        .unwrap()
+        .with_weave_dir(dir.path().join(".weave"));
+    let clean = call_text(&rooted, "weave_working_tree_impact", json!({}));
+    assert_eq!(clean, "working_tree_impact: no uncommitted changes");
+
+    std::fs::write(dir.path().join("a.rs"), "fn a() { 1; }\n").unwrap();
+    let dirty = call_text(
+        &rooted,
+        "weave_working_tree_impact",
+        json!({"direction": "both"}),
+    );
+    assert!(dirty.contains("1 file(s) changed"), "{dirty}");
+    assert!(dirty.contains("[callers+callees]"), "{dirty}");
+}
+
+#[test]
+fn tool_definitions_carry_no_internal_milestone_codes() {
+    let handler = McpHandler::new(setup_storage()).unwrap();
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let listing = handler
+        .handle_message(&msg)
+        .unwrap()
+        .result
+        .unwrap()
+        .to_string();
+    for code in ["(P10.", "(P1", "M3.", "docs/"] {
+        assert!(!listing.contains(code), "{code} leaked into tools/list");
+    }
 }
 
 #[test]
@@ -212,11 +470,9 @@ fn handle_tools_list() {
 
     let res = handler.handle_message(&msg).unwrap();
     let tools = res.result.unwrap()["tools"].as_array().unwrap().clone();
-    // 7 base tools (+weave_check_freshness, +weave_verify, +weave_explore),
-    // +2 with `notes` (weave_pin_note/recall), +1 with `vector`
-    // (weave_search_semantic), +1 with `policy-lint` (weave_policy_lint),
-    // +1 with `fts` (weave_find_all).
-    let expected = 7
+    // 8 base tools, +2 with `notes`, +1 each with `vector`, `policy-lint`,
+    // `fts` and `hygiene`.
+    let expected = 8
         + if cfg!(feature = "notes") { 2 } else { 0 }
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "policy-lint") { 1 } else { 0 }

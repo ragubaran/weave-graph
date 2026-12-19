@@ -136,6 +136,7 @@ weave blast --base <ref> [--format md|json] [--out <file>] [--depth <n>] [--dire
 - `--out <file>`: Writes report to a file instead of stdout (ideal for `gh pr comment`).
 - `--depth <n>`: Maximum transitive hops to trace from touched symbols _(default: `2`)_.
 - `--direction callers|callees|both`: Direction to walk _(default: `callers`)_.
+- **Precision**: when `.weave/last_indexed_sha` equals the resolved `head` commit, only symbols overlapping a changed diff hunk count as touched. Of nested symbols, only the innermost counts: editing a method doesn't touch its whole class. Otherwise, and for any changed file with uncommitted edits or no parseable hunks, every symbol in the file counts. The footer and the JSON `precision` field (`"hunk"` or `"file"`) say which mode applied. The markdown lists at most 20 changed files and 20 members per folded module; JSON keeps every entry.
 - `--skip`: Waives the blast-radius computation entirely (`impl.md` M3.10) — requires `--reason <text>`; emits a warning banner + a Waiver Notice in the output and exits `0`. `WEAVE_SKIP_BLAST=1` does the same via CI env var (no `--reason` required — the env var itself is the audit trail). With `--features rbac` and a bound `--as <subject>`, the identity must hold the `"allow-drift"` role or the waiver is refused. **Omitting `--as` entirely** is only unrestricted when this repo's `[rbac.users]` config grants `"allow-drift"` to nobody; if it grants that role to anyone, an identity-less waiver is refused outright (`Use --as <subject> to authenticate`) — see `weave check-contracts` below for the same rule.
 
 ### `weave pr-review` (feature: `pr-review`, Custom tier only)
@@ -160,6 +161,7 @@ weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>
   - `policy:<rule-id>` _(blocker, needs `policy-lint`)_ — a `.weave/policy.yaml` boundary violation; a safe no-op with no policy file.
   - `phantom:<file>:<message>` _(warning, needs `federation`)_ — an unresolved reference in a changed file, reusing `weave verify`'s own check.
 - Output: one markdown/JSON artifact — a `**Blast radius: Low|Medium|High|Critical** (...)` header, a `### Findings` list (markdown) or `"risk"` string + `"findings"` array of `{id, severity, annotation_level, message, waived}` (JSON, `annotation_level` being GitHub Checks API's own `failure`/`warning`/`notice`) — a stable, documented contract for wiring into an external LLM reviewer or a `gh pr comment`/Checks annotation step.
+- The markdown lists at most 50 findings (every blocker is always listed, and a final line counts the rest); `--format json` keeps all of them. The cap exists because a Rust codebase can produce hundreds of unresolved-reference warnings, which made one report 342 KB, over GitHub's 65,536-character comment limit.
 - Configuration lives in CLI flags / the CI pipeline, never `.weave/config.toml`, by design.
 
 ### `weave hooks install` / `weave hooks uninstall`

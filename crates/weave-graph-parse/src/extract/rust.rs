@@ -397,6 +397,9 @@ fn collect_calls_with_locals(
                     }
                 }
             }
+            if let Some(token_tree) = super::util::child_by_kind(node, "token_tree") {
+                record_macro_token_calls(token_tree, source, caller_moniker, file);
+            }
         }
         _ => {}
     }
@@ -414,6 +417,37 @@ fn collect_pattern_locals(node: Node, source: &[u8], locals: &mut HashSet<String
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         collect_pattern_locals(child, source, locals);
+    }
+}
+
+/// Calls lexically shaped like `name(args)` inside a macro's token stream.
+/// A macro's arguments parse as an opaque `token_tree` (never
+/// `call_expression`s), so `format!`, `assert!`, `assert_eq!` and similar
+/// otherwise hide every call inside them from the resolver. An
+/// `identifier` token immediately followed by a `token_tree` sibling is
+/// call-shaped; recorded as a heuristic free call like any other, since
+/// token adjacency alone can't tell a method receiver from a bare name.
+fn record_macro_token_calls(
+    node: Node,
+    source: &[u8],
+    caller_moniker: &str,
+    file: &mut ParsedFile,
+) {
+    let mut cursor = node.walk();
+    let mut pending_ident = None;
+    for child in node.children(&mut cursor) {
+        if child.kind() == "token_tree" {
+            if let Some(ident) = pending_ident.take() {
+                file.calls.push(RawCall {
+                    caller_moniker: caller_moniker.to_string(),
+                    callee_name: text(ident, source).to_string(),
+                    is_member_call: false,
+                });
+            }
+            record_macro_token_calls(child, source, caller_moniker, file);
+        } else {
+            pending_ident = (child.kind() == "identifier").then_some(child);
+        }
     }
 }
 

@@ -242,6 +242,7 @@ fn module_drill_down_reaches_the_same_wiring_cards_as_the_file_level_path() {
         &fx.storage,
         FileApiArgs {
             paths: &module_files,
+            docs_root: None,
             max_tokens: None,
         },
         None,
@@ -250,6 +251,7 @@ fn module_drill_down_reaches_the_same_wiring_cards_as_the_file_level_path() {
         &fx.storage,
         FileApiArgs {
             paths: &all_paths,
+            docs_root: None,
             max_tokens: None,
         },
         None,
@@ -284,12 +286,12 @@ fn max_tokens_replaces_max_files_truncation_when_set() {
         RepoMapArgs {
             max_files: 10,
             module: None,
-            max_tokens: Some(20),
+            max_tokens: Some(40),
         },
         None,
     );
     assert!(
-        crate::tools::estimate_tokens(&result.text) <= 20,
+        crate::tools::estimate_tokens(&result.text) <= 40,
         "{}",
         result.text
     );

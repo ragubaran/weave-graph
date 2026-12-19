@@ -127,11 +127,7 @@ pub(crate) fn blast_radius(
             seeds.push(node.id);
         }
     })?;
-    let mut reached = roaring::RoaringBitmap::new();
-    for id in seeds {
-        reached |= csr.reachable_within(id, u32::MAX);
-    }
-    Ok(reached.len() as usize)
+    Ok(csr.reachable_within_many(&seeds, u32::MAX).len() as usize)
 }
 
 /// Blocks on `events`, debouncing bursts into one `on_batch` call per quiet

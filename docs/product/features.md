@@ -132,8 +132,10 @@ apart from "deferred, needs a manual index."
 PR blast-radius comment mode: `weave blast --base main` diffs the current
 branch against `main` (three-dot/merge-base, so it never blames a PR for
 commits `main` picked up after the branch point), then renders a
-markdown or JSON report of every symbol the diff's changed files touch
-transitively — folded by architectural module once the touched-symbol
+markdown or JSON report of every symbol the diff touches transitively.
+Touched symbols are the innermost ones overlapping a diff hunk when the
+index was built at the PR head, else every symbol in a changed file. The
+report folds by architectural module once the touched-symbol
 count crosses the same ~200-node budget `weave report` uses. `weave`
 itself never talks to GitHub; pipe the output into `gh pr comment` from
 CI. Requires `fetch-depth: 0` in the CI checkout (a shallow clone fails

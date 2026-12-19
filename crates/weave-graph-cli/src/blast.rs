@@ -1,17 +1,18 @@
-//! `weave blast --base <ref>`: PR blast-radius comment mode. File-level
-//! touched-symbol mapping (documented precision limit —
-//! every symbol `all_nodes` reports in a changed file counts as touched),
-//! per-symbol `reachable_within` union, module-folded markdown at the
-//! 200-node budget. Prints to stdout or a file; no GitHub networking —
-//! the CI step pipes this into `gh pr comment`, `weave` never talks to
-//! GitHub itself (Core Invariant 5).
+//! `weave blast --base <ref>`: PR blast-radius comment mode. Touched
+//! symbols are those overlapping a diff hunk when the index was built at
+//! `head`, else every symbol in a changed file; per-symbol
+//! `reachable_within` union, module-folded markdown at the 200-node
+//! budget. Prints to stdout or a file; no GitHub networking — the CI step
+//! pipes this into `gh pr comment`, `weave` never talks to GitHub itself
+//! (Core Invariant 5).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::git;
+use weave_graph_core::changes::{Hunks, is_test_path, touched_by_ranges};
 use weave_graph_core::modules::{aggregate_file_edges, build_modules};
-use weave_graph_core::{NodeId, Storage};
+use weave_graph_core::{Node, NodeId, Storage};
 use weave_graph_parse::{Language, contract};
 
 /// At or below this many impacted symbols the markdown lists them
@@ -20,6 +21,11 @@ use weave_graph_parse::{Language, contract};
 /// of how accurate it is.
 const SYMBOL_BUDGET: usize = 200;
 
+/// Markdown cap on the changed-file list and each folded module's member
+/// list, which otherwise grow with PR size despite `SYMBOL_BUDGET`. JSON
+/// output keeps every entry.
+const LIST_BUDGET: usize = 20;
+
 pub(crate) struct BlastReport {
     pub(crate) base: String,
     pub(crate) head: String,
@@ -27,8 +33,9 @@ pub(crate) struct BlastReport {
     pub(crate) changed_files: Vec<String>,
     /// `(symbol, path, line_start)` of every impacted symbol, sorted.
     pub(crate) impacted: Vec<(String, String, u32)>,
-    /// True when the markdown output folded by module to stay in budget.
-    pub(crate) folded: bool,
+    /// `"hunk"` when every changed file holding indexed symbols mapped onto
+    /// diff hunks; `"file"` when any of them fell back to file-level marking.
+    pub(crate) precision: &'static str,
     /// `(label, file count, impacted symbol count, member files)` for
     /// modules containing at least one impacted symbol.
     pub(crate) modules: Vec<(String, usize, usize, Vec<String>)>,
@@ -145,38 +152,26 @@ pub(crate) fn compute_against(
     let csr = weave_graph_core::CsrGraph::load(&storage)?;
 
     let changed: HashSet<&str> = changed_files.iter().map(String::as_str).collect();
-    let touched: Vec<&weave_graph_core::Node> = nodes
-        .iter()
-        .filter(|n| changed.contains(n.path.as_str()))
-        .collect();
+    let hunks = hunk_precision(root, base, head);
+    let (touched, precision) = touched_nodes(&nodes, &changed, hunks.as_ref());
 
-    // File-level precision (v1 limit, documented): every symbol in a
-    // changed file counts as touched; line-level hunk ranges are
-    // follow-on scope.
-    //
-    // Unioned as `RoaringBitmap`s, not collected into a `HashSet<u32>`:
-    // `reachable_within` already returns a compressed bitmap per touched
-    // node, and a large PR (hundreds of touched files, each with its own
-    // transitive reachability set) previously paid a per-element hash
-    // insertion for every node on every union instead of one compressed
-    // bitwise OR.
+    // One multi-seed traversal over every touched symbol: per-symbol
+    // `callers_within` calls would transpose the whole CSR once per seed.
     let max_hops = parse_depth(depth);
-    let mut impacted = roaring::RoaringBitmap::new();
-    for node in &touched {
-        impacted |= match direction {
-            "callers" => csr.callers_within(node.id, max_hops),
-            "callees" => csr.reachable_within(node.id, max_hops),
-            "both" => {
-                csr.callers_within(node.id, max_hops) | csr.reachable_within(node.id, max_hops)
-            }
-            other => {
-                return Err(format!(
-                    "unknown direction `{other}` (expected callers, callees, or both)"
-                )
-                .into());
-            }
-        };
-    }
+    let seeds: Vec<NodeId> = touched.iter().map(|n| n.id).collect();
+    let impacted = match direction {
+        "callers" => csr.callers_within_many(&seeds, max_hops),
+        "callees" => csr.reachable_within_many(&seeds, max_hops),
+        "both" => {
+            csr.callers_within_many(&seeds, max_hops) | csr.reachable_within_many(&seeds, max_hops)
+        }
+        other => {
+            return Err(format!(
+                "unknown direction `{other}` (expected callers, callees, or both)"
+            )
+            .into());
+        }
+    };
     let mut impacted_list: Vec<(String, String, u32)> = impacted
         .iter()
         .filter_map(|idx| nodes.get(idx as usize))
@@ -269,7 +264,7 @@ pub(crate) fn compute_against(
         indexed_sha,
         changed_files,
         impacted: impacted_list,
-        folded: false,
+        precision,
         modules: folded_modules,
         exported_touched,
         candidate_tests,
@@ -278,15 +273,56 @@ pub(crate) fn compute_against(
     })
 }
 
-fn is_test_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
-    lower.starts_with("tests/")
-        || lower.contains("/tests/")
-        || file_name.starts_with("test_")
-        || file_name.contains("_test.")
-        || file_name.contains(".test.")
-        || file_name.contains(".spec.")
+/// Diff hunks only line up with indexed spans when the index was built at
+/// `head`. A file with uncommitted edits may have been indexed from the
+/// working tree, so it's dropped from the map and falls back to file-level.
+fn hunk_precision(root: &Path, base: &str, head: &str) -> Option<Hunks> {
+    let indexed = crate::cache::read_last_indexed_sha(&root.join(".weave"))?;
+    if git::resolve_sha(root, head)? != indexed {
+        return None;
+    }
+    let mut hunks = git::new_side_hunks(root, base, head)?;
+    for dirty in git::changed_since(root, "HEAD")? {
+        hunks.remove(&dirty);
+    }
+    Some(hunks)
+}
+
+/// The directly edited symbols plus the precision achieved. A changed file
+/// absent from `hunks` (binary, pure rename, dirty, or no usable index)
+/// keeps every one of its symbols, and the report then says `"file"`.
+fn touched_nodes<'a>(
+    nodes: &'a [Node],
+    changed: &HashSet<&str>,
+    hunks: Option<&Hunks>,
+) -> (Vec<&'a Node>, &'static str) {
+    let mut by_file: HashMap<&str, Vec<&'a Node>> = HashMap::new();
+    for node in nodes.iter().filter(|n| changed.contains(n.path.as_str())) {
+        by_file.entry(node.path.as_str()).or_default().push(node);
+    }
+    let mut precision = if hunks.is_some() { "hunk" } else { "file" };
+    let mut touched = Vec::new();
+    for (path, file_nodes) in by_file {
+        match hunks.and_then(|h| h.get(path)) {
+            Some(ranges) => touched.extend(touched_by_ranges(&file_nodes, ranges)),
+            None => {
+                precision = "file";
+                touched.extend(file_nodes);
+            }
+        }
+    }
+    touched.sort_by_key(|n| n.id);
+    touched.dedup_by_key(|n| n.id);
+    (touched, precision)
+}
+
+/// Joins at most `LIST_BUDGET` items, naming how many were left out.
+fn capped_list(items: &[String]) -> String {
+    let shown: Vec<&str> = items.iter().take(LIST_BUDGET).map(String::as_str).collect();
+    match items.len().saturating_sub(LIST_BUDGET) {
+        0 => shown.join(", "),
+        more => format!("{}, and {more} more", shown.join(", ")),
+    }
 }
 
 pub(crate) fn collect_candidate_tests(
@@ -319,7 +355,7 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
     lines.push(format!(
         "{} file(s) changed: {}",
         report.changed_files.len(),
-        report.changed_files.join(", ")
+        capped_list(&report.changed_files)
     ));
     if report.changed_files.is_empty() {
         lines.push("_No file changes on the PR side of this range._".to_string());
@@ -345,7 +381,6 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
                     .join(", ")
             ));
         }
-        let _ = report.folded;
     } else {
         // Module-folded: one line per impacted module stays inside the
         // 200-node budget regardless of repo size.
@@ -357,7 +392,7 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
         for (label, files, symbols, members) in &report.modules {
             lines.push(format!(
                 "- **{label}** [{files} files, {symbols} impacted symbols]: {}",
-                members.join(", ")
+                capped_list(members)
             ));
         }
     }
@@ -398,11 +433,15 @@ pub(crate) fn render_markdown(report: &BlastReport) -> String {
         ));
     }
     lines.push(String::new());
-    lines.push(
-        "_File-level precision: every symbol in a changed file counts as touched \
-         (v1 limit). Generated by `weave blast`; no GitHub networking._"
+    lines.push(match report.precision {
+        "hunk" => "_Hunk-level precision: only symbols overlapping a changed diff hunk count \
+                   as touched. Generated by `weave blast`; no GitHub networking._"
             .to_string(),
-    );
+        _ => "_File-level precision: every symbol in a changed file counts as touched; \
+              hunk-level needs an index built at this head with no uncommitted edits to \
+              the changed files. Generated by `weave blast`; no GitHub networking._"
+            .to_string(),
+    });
     lines.join("\n")
 }
 
@@ -419,6 +458,7 @@ pub(crate) fn report_to_json(report: &BlastReport) -> serde_json::Value {
             .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))
             .collect::<Vec<_>>(),
         "impacted_count": report.impacted.len(),
+        "precision": report.precision,
         "folded_by_module": report.impacted.len() > SYMBOL_BUDGET,
         "modules": report.modules.iter()
             .map(|(label, files, symbols, members)| serde_json::json!({

@@ -64,6 +64,46 @@ fn fails_on_a_phantom_symbol_reference() {
 }
 
 #[test]
+fn std_prelude_names_are_not_phantom_findings() {
+    let dir = init_repo();
+    let a = write_source(
+        dir.path(),
+        "a",
+        "fn caller() {\n\
+         let v: Vec<i32> = Vec::new();\n\
+         let _ = v.iter().map(|x| x.to_string()).collect::<Vec<_>>();\n\
+         }\n",
+    );
+    index(dir.path(), &[a]);
+
+    let report = cmd_verify(dir.path(), None, None, false).unwrap();
+    assert!(
+        report.findings.iter().all(|f| f.check != "phantom_symbols"),
+        "a std/prelude name must not be a phantom-symbol finding: {:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn phantom_finding_message_does_not_claim_an_unchecked_dependency_manifest() {
+    let dir = init_repo();
+    let a = write_source(dir.path(), "a", "fn caller() { totally_undefined_fn(); }\n");
+    index(dir.path(), &[a]);
+
+    let report = cmd_verify(dir.path(), None, None, false).unwrap();
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.check == "phantom_symbols")
+        .unwrap();
+    assert!(
+        !finding.message.contains("declared dependencies"),
+        "no code here reads a dependency manifest: {}",
+        finding.message
+    );
+}
+
+#[test]
 fn scoping_to_one_file_limits_the_phantom_symbol_check() {
     let dir = init_repo();
     let a = write_source(dir.path(), "a", "fn caller() { totally_undefined_fn(); }\n");

@@ -505,9 +505,27 @@ impl ProjectIndex {
             return false;
         }
         !candidates.iter().any(|&m_id| {
-            file_matches_module(file_of(self.interner.resolve(m_id)), &imp.module_path)
+            let f = file_of(self.interner.resolve(m_id));
+            file_matches_module(f, &imp.module_path) || crate_root_matches(f, &imp.module_path)
         })
     }
+}
+
+/// Does a Cargo-style crate directory in `file_path` (its component right
+/// before `/src/`, hyphens read as underscores) equal `module_path`? A
+/// Rust `use` records only its path's root segment (`use_root_segment`
+/// in `extract/rust.rs`): for a sibling workspace crate that root is its
+/// underscored crate name, e.g. `weave_graph_core`, never the file path
+/// `crates/weave-graph-core/src/...` that `file_matches_module` compares
+/// against — so a cross-crate import was always treated as external.
+fn crate_root_matches(file_path: &str, module_path: &str) -> bool {
+    let Some((before_src, _)) = file_path.rsplit_once("/src/") else {
+        return false;
+    };
+    before_src
+        .rsplit('/')
+        .next()
+        .is_some_and(|crate_dir| crate_dir.replace('-', "_") == module_path)
 }
 
 fn is_relative_module(module_path: &str) -> bool {
