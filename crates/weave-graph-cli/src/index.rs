@@ -14,7 +14,7 @@ use weave_graph_core::doc_comment::doc_comment_above;
 #[cfg(any(feature = "vector", feature = "fts"))]
 use weave_graph_core::doc_comment::line_starts as source_line_starts;
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
-#[cfg(feature = "fts")]
+#[cfg(all(feature = "fts", feature = "lang-extended"))]
 use weave_graph_parse::Language;
 use weave_graph_parse::{
     ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
@@ -643,6 +643,29 @@ fn cap_fts_body(body: &str) -> &str {
     }
 }
 
+/// A data file's "symbol" is a JSON/YAML/TOML/properties key, whose span
+/// runs to its value's end — indexing that whole subtree as searchable
+/// body text is what let one 3 MB JSON file blow up a real index from
+/// 6.55 MiB to 41.77 MiB (measured, Phase 19). Those `Language` variants
+/// exist only under `lang-extended`; without it, no file can match them,
+/// so this is unconditionally `false` rather than needing its own gate
+/// at the (single) call site.
+#[cfg(feature = "fts")]
+fn is_data_file(path: &str) -> bool {
+    #[cfg(feature = "lang-extended")]
+    {
+        matches!(
+            Language::from_path(Path::new(path)),
+            Some(Language::Json | Language::Yaml | Language::Toml | Language::Properties)
+        )
+    }
+    #[cfg(not(feature = "lang-extended"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Backfills `body`/`doc_comment` FTS text for every node in `for_each_node`,
 /// re-reading a file's source only when the path changes — same shape as
 /// `stream_vector_chunks`, kept separate rather than generalized because
@@ -671,15 +694,7 @@ fn stream_fts_text(
             source = fs::read_to_string(root.join(&node.path)).unwrap_or_default();
             line_starts = source_line_starts(&source);
         }
-        // A data file's "symbol" is a JSON/YAML/TOML/properties key, whose
-        // span runs to its value's end — indexing that whole subtree as
-        // searchable body text is what let one 3 MB JSON file blow up a
-        // real index from 6.55 MiB to 41.77 MiB (measured, Phase 19).
-        let is_data_file = matches!(
-            Language::from_path(Path::new(&node.path)),
-            Some(Language::Json | Language::Yaml | Language::Toml | Language::Properties)
-        );
-        let body = if is_data_file {
+        let body = if is_data_file(&node.path) {
             ""
         } else {
             cap_fts_body(

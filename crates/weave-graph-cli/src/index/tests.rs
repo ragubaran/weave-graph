@@ -595,7 +595,10 @@ fn full_reindex_does_not_leak_a_doc_comment_onto_the_next_symbol() {
     assert_eq!(matched.symbol, "load_config");
 }
 
-#[cfg(feature = "fts")]
+// JSON extraction itself (`extract_json`) needs `lang-extended`; without
+// it `coverage.json` is not recognized as indexable at all, which this
+// test's own second assertion would otherwise wrongly read as a failure.
+#[cfg(all(feature = "fts", feature = "lang-extended"))]
 #[test]
 fn full_reindex_does_not_index_a_large_data_file_value_as_fts_text() {
     let fx = Fixture::new();
