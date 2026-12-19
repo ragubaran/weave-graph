@@ -14,6 +14,8 @@ use weave_graph_core::doc_comment::doc_comment_above;
 #[cfg(any(feature = "vector", feature = "fts"))]
 use weave_graph_core::doc_comment::line_starts as source_line_starts;
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
+#[cfg(feature = "fts")]
+use weave_graph_parse::Language;
 use weave_graph_parse::{
     ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
     parse_file,
@@ -626,6 +628,21 @@ fn update_vector_index(
     })
 }
 
+/// Bounds how much of one node's source span becomes searchable FTS body
+/// text — a secondary guard against a pathologically large single span,
+/// now that data-file keys (the measured blow-up case) skip body text
+/// entirely. Slices on a char boundary, never splitting a UTF-8 sequence.
+#[cfg(feature = "fts")]
+const MAX_FTS_BODY_CHARS: usize = 4000;
+
+#[cfg(feature = "fts")]
+fn cap_fts_body(body: &str) -> &str {
+    match body.char_indices().nth(MAX_FTS_BODY_CHARS) {
+        Some((byte_idx, _)) => &body[..byte_idx],
+        None => body,
+    }
+}
+
 /// Backfills `body`/`doc_comment` FTS text for every node in `for_each_node`,
 /// re-reading a file's source only when the path changes — same shape as
 /// `stream_vector_chunks`, kept separate rather than generalized because
@@ -654,8 +671,22 @@ fn stream_fts_text(
             source = fs::read_to_string(root.join(&node.path)).unwrap_or_default();
             line_starts = source_line_starts(&source);
         }
-        let body = source_span(&source, &line_starts, node.line_start, node.line_end)
-            .unwrap_or(&node.symbol);
+        // A data file's "symbol" is a JSON/YAML/TOML/properties key, whose
+        // span runs to its value's end — indexing that whole subtree as
+        // searchable body text is what let one 3 MB JSON file blow up a
+        // real index from 6.55 MiB to 41.77 MiB (measured, Phase 19).
+        let is_data_file = matches!(
+            Language::from_path(Path::new(&node.path)),
+            Some(Language::Json | Language::Yaml | Language::Toml | Language::Properties)
+        );
+        let body = if is_data_file {
+            ""
+        } else {
+            cap_fts_body(
+                source_span(&source, &line_starts, node.line_start, node.line_end)
+                    .unwrap_or(&node.symbol),
+            )
+        };
         let doc_comment = doc_comment_above(&source, &line_starts, node.line_start);
         storage.upsert_fts_text(node.id, &node.symbol, &node.signature, body, &doc_comment)
     })
@@ -877,6 +908,13 @@ pub(crate) fn full_reindex(
     let promote_start = Instant::now();
     storage.commit_bulk_write()?;
     storage.checkpoint_wal()?;
+    let compact_ms = if std::env::var_os("WEAVE_COMPACT_REBUILD").is_some_and(|v| v == "1") {
+        let compact_start = Instant::now();
+        storage.compact()?;
+        compact_start.elapsed().as_millis()
+    } else {
+        0
+    };
     drop(storage);
     promote_rebuild(&rebuild_db, active_db)?;
     let promote_ms = promote_start.elapsed().as_millis();
@@ -887,7 +925,7 @@ pub(crate) fn full_reindex(
             "timings files={} symbols={total_symbols} edges={total_edges} threads={} \
              nodes_ms={nodes_ms} project_index_ms={project_index_ms} edges_ms={edges_ms} \
              recreate_indexes_ms={recreate_indexes_ms} optional_ms={optional_ms} \
-             promote_ms={promote_ms} total_ms={total_ms}",
+             compact_ms={compact_ms} promote_ms={promote_ms} total_ms={total_ms}",
             files.len(),
             budget.worker_threads,
         );

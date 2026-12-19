@@ -1,6 +1,6 @@
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
-use super::util::{line_range, qualify, signature, text};
+use super::util::{first_line_capped, line_range, qualify, signature, text};
 use crate::language::Language;
 use crate::model::{
     ParsedFile, RawCall, RawStructuralEdge, StructuralEdgeKind, SymbolKind, WiringCard,
@@ -56,8 +56,7 @@ fn extract_json(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
             }
 
             let (line_start, line_end) = line_range(p);
-            let raw_sig = text(p, source);
-            let sig = raw_sig.lines().next().unwrap_or("").trim().to_string();
+            let sig = first_line_capped(p, source);
 
             let moniker = moniker::build(path, key_text);
             file.symbols.push(WiringCard {
@@ -107,12 +106,7 @@ fn extract_properties(root: Node, source: &[u8], path: &str, file: &mut ParsedFi
             }
 
             let (line_start, line_end) = line_range(p);
-            let sig = text(p, source)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let sig = first_line_capped(p, source);
 
             file.symbols.push(WiringCard {
                 moniker: moniker::build(path, key_text),
@@ -150,12 +144,7 @@ fn extract_yaml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
             }
 
             let (line_start, line_end) = line_range(p);
-            let sig = text(p, source)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let sig = first_line_capped(p, source);
             let source_moniker = moniker::build(path, key_text);
 
             file.symbols.push(WiringCard {
@@ -204,12 +193,7 @@ fn extract_toml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
                 let name = clean_key(text(n, source));
                 if !name.is_empty() {
                     let (line_start, line_end) = line_range(t);
-                    let sig = text(t, source)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let sig = first_line_capped(t, source);
 
                     file.symbols.push(WiringCard {
                         moniker: moniker::build(path, name),
@@ -238,12 +222,7 @@ fn extract_toml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
                 let name = clean_key(text(k, source));
                 if !name.is_empty() {
                     let (line_start, line_end) = line_range(p);
-                    let sig = text(p, source)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let sig = first_line_capped(p, source);
 
                     file.symbols.push(WiringCard {
                         moniker: moniker::build(path, name),

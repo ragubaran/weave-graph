@@ -545,6 +545,22 @@ fn query_path_avoids_cycles_and_redundant_paths() {
 }
 
 #[test]
+fn compact_leaves_data_queryable_and_does_not_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut storage = SqliteStorage::open(&dir.path().join("g.db")).unwrap();
+    let mut first_id = None;
+    for i in 0..50 {
+        let id = storage
+            .upsert_node(&node("r", "a.rs", &format!("fn_{i}"), i))
+            .unwrap();
+        first_id.get_or_insert(id);
+    }
+    storage.compact().unwrap();
+    let found = storage.get_node(first_id.unwrap()).unwrap();
+    assert!(found.is_some(), "a node must survive VACUUM");
+}
+
+#[test]
 fn checkpoint_wal_if_needed_is_safe_on_a_fresh_database() {
     let mut storage = SqliteStorage::open_in_memory().unwrap();
     storage.upsert_node(&node("r", "a.rs", "a", 1)).unwrap();

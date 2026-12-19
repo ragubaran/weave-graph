@@ -532,6 +532,16 @@ impl SqliteStorage {
             .map_err(backend_err)
     }
 
+    /// Rewrites the database file with its free pages reclaimed. Call only
+    /// on a connection with no open transaction (after `commit_bulk_write`)
+    /// — opt-in (`WEAVE_COMPACT_REBUILD=1`) before the rebuild file is
+    /// promoted: a fresh full index measured 19.9% free pages, and `VACUUM`
+    /// cut its size by 21% (Phase 19, PERF-G19). Off by default pending a
+    /// decision on the added index time this costs on a large repository.
+    pub fn compact(&self) -> Result<(), StorageError> {
+        self.conn.execute_batch("VACUUM").map_err(backend_err)
+    }
+
     /// Growth-aware checkpoint valve, wired into `weave-graph-cli`'s
     /// periodic `rotate_staged_write` rotations (not the final pre-rename
     /// flush, which keeps the unconditional blocking `checkpoint_wal`):

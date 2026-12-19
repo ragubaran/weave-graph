@@ -239,10 +239,12 @@ fn test_selection_recall_on_weave_graph_core() {
         mutations.len()
     );
     println!(
-        "\nA real gap this run surfaced: in the two `doc_comment.rs` rows where a test called a \
-         same-named local helper alongside sibling tests doing the same, only one of several \
-         calling tests resolved as a caller in the predicted set — a call-graph resolution gap, \
-         not a token-budget or direction issue (`doc_comment/tests.rs:3` and `:55` both call \
-         `summary(...)`, only the `:55` caller surfaced)."
+        "\nA real gap this run surfaced (checked live, not guessed): the one remaining miss \
+         mutates `const SUMMARY_CHARS`, a top-level `const` item the Rust extractor never \
+         indexes as a symbol at all — `weave_working_tree_impact`'s \"innermost symbol \
+         overlapping the hunk\" step has nothing to find, so candidate_tests comes back empty. \
+         `weave query callers(summary)` confirms the call graph itself is fine here (both \
+         `doc_comment/tests.rs:34` and `:55` resolve as callers); the gap is unindexed `const` \
+         items, not caller resolution."
     );
 }

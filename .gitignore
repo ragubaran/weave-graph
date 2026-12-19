@@ -2,6 +2,7 @@
 /target/
 **/*.rs.bk
 *.info
+/coverage.json
 
 # Python (scripts/*.py helper scripts)
 __pycache__/

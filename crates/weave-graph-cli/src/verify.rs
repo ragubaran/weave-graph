@@ -367,26 +367,132 @@ fn language_name(path: &str) -> Option<&'static str> {
     })
 }
 
+/// Names the Rust prelude and standard library bring into scope without an
+/// explicit `use`. A type-free resolver cannot tell these from a phantom
+/// call, and in a real Rust codebase they are the overwhelming majority of
+/// "unresolved reference" noise (measured: `map`, `new`, `to_string`,
+/// `iter`, `collect`, `unwrap` led a clean corpus's 6,625 unresolved rows)
+/// — judged a non-issue here, not merely uncertain, since flagging every
+/// occurrence of `Ok`/`Some`/`map` in ordinary code is not useful signal.
+const RUST_STD_PRELUDE: &[&str] = &[
+    "Arc",
+    "Box",
+    "BTreeMap",
+    "BTreeSet",
+    "Clone",
+    "Cow",
+    "Debug",
+    "Default",
+    "Display",
+    "Eq",
+    "Err",
+    "Hash",
+    "HashMap",
+    "HashSet",
+    "Mutex",
+    "None",
+    "Ok",
+    "Option",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Path",
+    "PathBuf",
+    "Rc",
+    "RefCell",
+    "Result",
+    "RwLock",
+    "Some",
+    "String",
+    "Vec",
+    "VecDeque",
+    "Weak",
+    "as_mut",
+    "as_ref",
+    "as_str",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "clone",
+    "collect",
+    "contains",
+    "contains_key",
+    "debug_assert",
+    "dedup",
+    "default",
+    "eprint",
+    "eprintln",
+    "extend",
+    "filter",
+    "format",
+    "from",
+    "get",
+    "insert",
+    "into",
+    "into_iter",
+    "is_empty",
+    "iter",
+    "iter_mut",
+    "join",
+    "len",
+    "map",
+    "matches",
+    "new",
+    "panic",
+    "pop",
+    "print",
+    "println",
+    "push",
+    "remove",
+    "replace",
+    "rsplit_once",
+    "sort",
+    "sort_by",
+    "sort_unstable",
+    "split",
+    "split_once",
+    "starts_with",
+    "ends_with",
+    "to_owned",
+    "to_string",
+    "todo",
+    "trim",
+    "trim_end",
+    "trim_start",
+    "unimplemented",
+    "unreachable",
+    "unwrap",
+    "vec",
+    "write",
+    "writeln",
+];
+
 /// Phantom-symbol check: every unresolved reference recorded for a target
 /// file (`Storage::get_unresolved_refs_for_path`, `repo_id = "local"`
 /// matching `weave index`'s own convention) is a call, instantiation, or
-/// import the resolver could not match against the graph, submodules, or
-/// declared dependencies. File-granularity, not line-granularity — the
-/// `unresolved_refs` table records no line number, so a `--range` narrows
-/// *which files* are checked, never which references within one file.
+/// import the resolver could not match against the graph or submodules.
+/// File-granularity, not line-granularity — the `unresolved_refs` table
+/// records no line number, so a `--range` narrows *which files* are
+/// checked, never which references within one file. For a Rust file,
+/// `RUST_STD_PRELUDE` names are excluded as recognized non-issues, not
+/// merely uncertain (see its own doc comment).
 pub(crate) fn phantom_symbols(
     storage: &dyn Storage,
     target_paths: &[String],
 ) -> Result<Vec<Finding>, Box<dyn std::error::Error>> {
     let mut findings = Vec::new();
     for path in target_paths {
+        let is_rust = language_name(path) == Some("rust");
         for name in storage.get_unresolved_refs_for_path("local", path)? {
+            if is_rust && RUST_STD_PRELUDE.contains(&name.as_str()) {
+                continue;
+            }
             findings.push(Finding {
                 check: "phantom_symbols",
                 file: path.clone(),
                 message: format!(
                     "unresolved reference to `{name}` — no matching symbol in the \
-                     indexed graph, submodules, or declared dependencies"
+                     indexed graph or submodules"
                 ),
             });
         }

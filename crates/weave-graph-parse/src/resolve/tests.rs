@@ -32,6 +32,55 @@ fn same_file_call_resolves_exact_even_when_name_exists_elsewhere_too() {
 }
 
 #[test]
+fn sibling_workspace_crate_import_resolves_not_external() {
+    let core = parse(
+        Language::Rust,
+        "crates/weave-graph-core/src/changes.rs",
+        "pub fn touched_by_ranges() {}\n",
+    );
+    let cli = parse(
+        Language::Rust,
+        "crates/weave-graph-cli/src/blast.rs",
+        "use weave_graph_core::changes::touched_by_ranges;\n\
+         fn report() { touched_by_ranges(); }\n",
+    );
+
+    let mut index = ProjectIndex::new();
+    index.add_file(&core);
+    index.add_file(&cli);
+
+    let (edges, unresolved) = index.resolve(&cli);
+    assert!(
+        !unresolved.contains(&"touched_by_ranges".to_string()),
+        "a `use` from a sibling workspace crate must not be treated as external: {unresolved:?}"
+    );
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.target_moniker == "crates/weave-graph-core/src/changes.rs#touched_by_ranges"),
+        "the cross-crate call must produce an edge to the real target: {edges:?}"
+    );
+}
+
+#[test]
+fn unrelated_single_segment_import_still_blocked_as_external() {
+    let cli = parse(
+        Language::Rust,
+        "crates/weave-graph-cli/src/blast.rs",
+        "use serde::Deserialize;\nfn report() { Deserialize(); }\n",
+    );
+
+    let mut index = ProjectIndex::new();
+    index.add_file(&cli);
+
+    let (_, unresolved) = index.resolve(&cli);
+    assert!(
+        unresolved.contains(&"Deserialize".to_string()),
+        "an import from a real external crate must still be treated as external: {unresolved:?}"
+    );
+}
+
+#[test]
 fn resolve_ids_preserves_edges_without_moniker_clones() {
     let file = parse(
         Language::Rust,
