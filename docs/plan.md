@@ -150,7 +150,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 16** | Long-Tail Language Fallback Tier | Base (`core`) | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
 | **Phase 17** | Deterministic Security for AI-Generated Code | Base + `pr-review` / `policy-lint` | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
 | **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Base (`core`) | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **Delivered** |
-| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Base (`core`) + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that reports only real misses as failures, smaller indexes on repositories with large data files, honestly measured and gated release archives, and agent skill files for weave's own workflows | **Planned** |
+| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Base (`core`) + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that suppresses standard-library noise, smaller indexes on repositories with large data files (delivered); honestly measured and gated release archives, and agent skill files for weave's own workflows (still planned) | **In Progress** |
 
 ---
 
@@ -259,18 +259,20 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
   - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). The gaps they found were root-caused in Phase 19: Rust calls inside macro arguments (`format!`, `assert!`, `assert_eq!`) are never recorded, which explains both phantom-check misses and every test-selection miss (an earlier "same-file multi-caller" diagnosis was wrong), and Rust imports from sibling workspace crates are treated as external.
   - **Built, not run**: `scripts/eval_agent_adoption.py` (P18.17), a manual, billed agent-adoption protocol. Its MCP plumbing was verified live at zero cost; running the actual model comparison needs live, billed calls, so it stays out of CI and is deferred by choice. Details in [`performancev1.md`](performancev1.md) §10.6.
 
-### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(Planned)*
+### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(In Progress)*
 - **Business Goal**: Fix the measured accuracy and footprint gaps behind Phase 18's evaluations before building more on the graph, and give agents ready-made workflows for weave's own tools. No improvement is claimed until the Phase 18 evaluations are re-run after the change.
 - **Functional Scope**:
-  - **Call-graph accuracy**:
+  - **Call-graph accuracy** *(delivered, 2026-12-19)*:
     - Rust imports from sibling workspace crates resolve as internal, so blast radius crosses crate boundaries for imported symbols.
     - Calls inside macro arguments are recorded, labeled heuristic.
-    - The phantom-symbol check returns `incomplete`, not `fail`, for names it cannot judge (member calls without type information, standard-library and declared-dependency imports), and its message states only what is actually checked.
-  - **Index footprint**:
-    - A length bound on stored signatures.
-    - A byte bound on FTS bodies, and no FTS body for keys in data files (JSON, YAML, TOML, properties).
-    - Compaction of the staged rebuild before it is published, if its measured time cost is accepted.
+    - The phantom-symbol check suppresses a standard-library/prelude allowlist on Rust files as a recognized non-issue, and its message states only what is actually checked (no dependency manifest is read, so that claim is gone, not reclassified as a separate status).
+    - Re-running the Phase 18 evaluations this targeted: P18.14 recall 4/6 → 6/6 (false positives −24%), P18.15 recall 3/9 → 7/9, P18.13 (single-crate) recall 0.63 → 0.94. A new finding, not in this plan originally: Rust's extractor never indexes a top-level `const` as a symbol, which explains the one P18.15 row still missed — tracked as `GRAPH-04` (`issues.md`), not fixed here.
+  - **Index footprint** *(delivered, 2026-12-19)*:
+    - A length bound on stored signatures — in the shared helper and, found while verifying, in each data-file extractor's own independent signature construction.
+    - No FTS body for keys in data files (JSON, YAML, TOML, properties); a byte bound on other FTS bodies.
+    - Compaction of the staged rebuild before it is published — built, opt-in (`WEAVE_COMPACT_REBUILD=1`), since its time cost on a large repository is still unmeasured.
     - The generated `coverage.json` is no longer tracked.
+    - Measured on this repository's own index: `41.77 MiB → 7.01 MiB` (`-83%`), with the pathological file still physically present.
   - **Release artifacts**:
     - CI measures and gates the exact configurations that ship (Cargo defaults on) against the `< 50 MiB` extended target, and every size claim names its artifact.
     - Signed build provenance for release archives.

@@ -532,3 +532,86 @@ From the re-index in §11.1 (`unresolved_refs` table): `6,625` rows, `6,566` of 
 ### 11.4 Limitations
 
 One repository's own index, one VM, single runs with load not recorded. The grammar table is static-library size, not linked size. The `508` figure above is an upper bound on GRAPH-01's reach, not a measurement of it.
+
+## 12. Phase 19 Fix Verification (2026-12-19)
+
+P19.1–P19.7 (call-graph accuracy and index footprint) were built and verified; the exit gate (P19.16) re-runs the Phase 18 evaluations each fix targeted. Numbers below are before (§10/§11, 2026-12-18) vs. after (same commands, same VM, 2026-12-19) on the identical corpus. `cargo fmt --check`, `cargo clippy --all-targets` (default and `--all-features`) and the full test suite (both configs) all pass; new regression tests cover each fix directly (`resolve/tests.rs`, `extract/rust/tests.rs`, `verify/tests.rs`, `query_vm/tests.rs`, `index/tests.rs`).
+
+### 12.1 What Changed
+
+- **P19.1 — Sibling workspace-crate imports resolve as internal**: `crate_root_matches` (`resolve.rs`) additionally treats a candidate's file as matching a `use`'s root segment when the path component right before `/src/` equals that segment, hyphens read as underscores — generic over any Cargo-style crate layout, not hardcoded to this repository's own crate names.
+- **P19.2 — Calls inside macro arguments are recorded**: `record_macro_token_calls` (`extract/rust.rs`) walks a macro's token tree; an `identifier` token immediately followed by a `token_tree` sibling is call-shaped and recorded as a heuristic free call, for every macro (not a fixed list), recursing into nested groups.
+- **P19.3 — Phantom check separates noise from real findings**: a 90-entry Rust std/prelude allowlist (`RUST_STD_PRELUDE`, `verify.rs`) is excluded from `phantom_symbols` findings on Rust files as a recognized non-issue; the finding message no longer claims an unchecked "declared dependencies" check.
+- **P19.4 — Bounded signatures**: `extract/util.rs`'s `collapse_and_cap` bounds every grammar-based extractor's signature at 2,000 characters.
+- **P19.5 — Bounded/skipped FTS text for data files**: `index.rs` skips FTS `body` entirely for JSON/YAML/TOML/properties nodes and caps any other body at 4,000 characters; the four query-VM data-file extractors (JSON, YAML, TOML, properties) now share `first_line_capped` (`extract/util.rs`) instead of each building an unbounded first-line signature independently — this, not the generic extractor path, is what the measured 3 MB-signature case actually went through.
+- **P19.6 — Opt-in rebuild compaction**: `SqliteStorage::compact()` (`VACUUM`) runs on the rebuild file before promotion only when `WEAVE_COMPACT_REBUILD=1` is set — off by default, since the added index time on a large repository hasn't been measured and the plan calls for that measurement before enabling it.
+- **P19.7 — `coverage.json` untracked**: removed from the index (`git rm --cached`), added to `.gitignore`; history unchanged.
+
+### 12.2 Self-Index, Before vs. After
+
+Same command as §11.1 (`weave init --mode single && weave index`), same working tree — `coverage.json` is still physically present (untracked, not deleted) to verify the fix neutralizes it rather than merely hiding it from the corpus.
+
+| Measurement | Before (§11.1) | After |
+| :--- | ---: | ---: |
+| `.weave/graph.db` | `41.77 MiB` | `7.01 MiB` (`-83%`) |
+| Max stored signature, any node | `3,090,578` characters | `366` bytes |
+| `symbol_fts_data` | `24.08 MiB` | `1.06 MiB` |
+| Nodes | `4,088` | `4,123` |
+
+### 12.3 P18.14 — Phantom-Symbol Check, Before vs. After
+
+```bash
+cargo build --release -p weave-graph-cli --features federation
+scripts/eval_phantom_symbols.sh crates/weave-graph-cli/src
+```
+
+| Metric | Before (§10.2) | After |
+| :--- | ---: | ---: |
+| False positives on clean code (1,203–1,207 indexed symbols) | `2,526` | `1,915` (`-24%`) |
+| Recall: nonexistent | `1/2` | `2/2` |
+| Recall: near_miss | `1/2` | `2/2` |
+| Recall: wrong_module_path | `2/2` | `2/2` |
+| **Overall recall** | `4/6` | `6/6` |
+
+Both mutations §10.2 found unflagged (`capped_list` → `capped_list_zzz_missing`, `capped_list` → `caped_list`) are now caught: both call sites are inside a `format!(...)` argument (P19.2 made them visible to begin with). The false-positive drop is the P19.3 prelude allowlist.
+
+### 12.4 P18.15 — Test-Selection Recall, Before vs. After
+
+```bash
+cargo test -p weave-graph-cli --test test_selection_recall -- --ignored --nocapture
+```
+
+| File (mutation) | Real failing | Before: predicted / matched | After: predicted / matched |
+| :--- | ---: | :--- | :--- |
+| `changes.rs` (test-path matcher) | 1 | 0 / 0 | 1 / 1 |
+| `doc_comment.rs` (sentence stops) | 1 | 2 / 0 | 5 / 1 |
+| `doc_comment.rs` (summary cap) | 2 | 0 / 0 | 0 / 0 |
+| `csr.rs` (hop count) | 3 | 3 / 3 | 6 / 3 |
+| `doc_comment.rs` (comment-run stop) | 2 | 2 / 0 | 7 / 2 |
+
+**Overall recall: 3/9 (0.33) → 7/9 (0.78).** Four of five rows went from a full or partial miss to a full match — the calls inside `assert!`/`assert_eq!` arguments that hid every one of these tests from the resolver (P19.2) were the dominant cause, confirming (not merely correcting) the P19.2 diagnosis in §10.3.
+
+**The "summary cap" row is still 0/0, for a different, newly-found reason — not the one `docs/impl.md`/§10.3 first gave.** Checked live against the rebuilt index: `weave query "callers(summary)"` correctly lists both `doc_comment/tests.rs:34` and `:55` as callers, so the call graph is not at fault here. This mutation changes `const SUMMARY_CHARS: usize = 160;`, a top-level `const` item — and the Rust extractor (`extract/rust.rs`) never indexes `const_item` nodes as symbols at all. `weave_working_tree_impact`'s "innermost symbol overlapping the hunk" step has no symbol to find, so `candidate_tests` is correctly empty for this specific hunk. This is registered as **GRAPH-04** (`issues.md`), scoped out of Phase 19 (indexing top-level constants is a new extraction feature, not a resolution fix), and `test_selection_recall.rs`'s own printed finding text was corrected to say this instead of repeating the earlier, disproven "same-file multi-caller" guess.
+
+### 12.5 P18.13 and P18.16 — Checked for Regressions
+
+```bash
+cargo test -p weave-graph-cli --features federation --test call_graph_accuracy -- --ignored --nocapture
+cargo test -p weave-graph-cli --test answer_sufficiency -- --nocapture
+```
+
+| Metric | Before | After |
+| :--- | ---: | ---: |
+| P18.13 recall, all edges, callable targets only | `0.63` | `0.94` |
+| P18.13 recall, exact-confidence only, callable targets only | `0.53` | `0.83` |
+| P18.16 signature / caller / callee agreement | `18/18` / `13/18` / `9/18` | unchanged |
+
+P18.13 indexes only `weave-graph-core`'s own source against `rust-analyzer scip` ground truth — a single-crate target, so this improvement is attributable to P19.2 (that crate's own tests and code use `format!`/`assert_eq!` throughout), not P19.1. P18.16 is unchanged, as expected: its fixture corpus (`weave-graph-parse/tests/fixtures/`) is one small file per language with no macro-heavy or cross-crate scenarios for P19.1/P19.2 to affect.
+
+### 12.6 Not Re-Run
+
+**P18.18** (hunk-vs-file blast shrink over repository history) was not re-run: none of P19.1–P19.7 touch blast's hunk-selection or size logic, and re-running it needs a fresh full git clone with the latest commits (the available one, `/root/ci-try`, predates this session's work). Left for a future measurement, not claimed either way.
+
+### 12.7 Limitations
+
+Single runs, one VM shared with other load, not re-measured for variance. P18.14/P18.15's own n (6 and 9) are unchanged and still small. GRAPH-04 was found by investigating a result, not by a planned check, so there may be other unindexed item kinds (`static`, type aliases) with the same gap, not yet looked for.
