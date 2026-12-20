@@ -303,14 +303,14 @@ jobs:
       # run and commit) plus a keyless Sigstore signature per archive — no
       # private key to leak or rotate, verified against GitHub's OIDC issuer.
       - name: Attest Build Provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             release-assets/*.tar.gz
             release-assets/*.zip
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
       - name: Keyless-Sign Each Archive (Sigstore)
         run: |
@@ -321,7 +321,7 @@ jobs:
           done
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.prepare-tag.outputs.release_tag }}
           name: Release ${{ needs.prepare-tag.outputs.release_tag }}
