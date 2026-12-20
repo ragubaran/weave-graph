@@ -79,6 +79,8 @@ struct Row {
     trace1: Count,
     impact: Count,
     explore: Count,
+    imports_baseline: Count,
+    imports_tool: Count,
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -186,9 +188,46 @@ fn pick_tasks(nodes: Vec<Node>, keep: impl Fn(&Node) -> bool, want: usize) -> Ve
     picked.into_iter().step_by(step).take(want).collect()
 }
 
+/// What `weave_imports` saves: without it, an agent reads the full source of
+/// every file this one resolves an `IMPORTS` edge to, just to see what's
+/// callable; with it, one call returns only their signatures (GRAPH-06/P19.12).
+fn imports_counts(
+    tok: &Tokenizers,
+    handler: &McpHandler,
+    storage: &dyn Storage,
+    nodes: &[Node],
+    files: &[(String, String)],
+    path: &str,
+) -> (Count, Count) {
+    let tool = tok.count(&tool_text(handler, "weave_imports", json!({"path": path})));
+    let anchor = nodes
+        .iter()
+        .find(|n| n.path == path && n.symbol == "<module>");
+    let baseline = anchor.map_or(Count::default(), |a| {
+        let mut targets: Vec<String> = storage
+            .get_edges(a.id)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "IMPORTS")
+            .filter_map(|e| storage.get_node(e.target_id).unwrap())
+            .map(|n| n.path)
+            .collect();
+        targets.sort();
+        targets.dedup();
+        targets
+            .iter()
+            .filter_map(|p| files.iter().find(|(fp, _)| fp == p))
+            .map(|(_, text)| tok.count(text))
+            .fold(Count::default(), |a, b| a + b)
+    });
+    (baseline, tool)
+}
+
 fn measure_task(
     tok: &Tokenizers,
     handler: &McpHandler,
+    storage: &dyn Storage,
+    nodes: &[Node],
     files: &[(String, String)],
     node: &Node,
 ) -> Row {
@@ -204,6 +243,8 @@ fn measure_task(
         .next()
         .unwrap_or(&node.symbol);
     let symbol = json!({"symbol": node.symbol});
+    let (imports_baseline, imports_tool) =
+        imports_counts(tok, handler, storage, nodes, files, &node.path);
     Row {
         full_file: tok.count(text),
         grep: tok.count(&grep_output(files, short)),
@@ -225,6 +266,8 @@ fn measure_task(
         )),
         impact: tok.count(&tool_text(handler, "weave_impact_radius", symbol.clone())),
         explore: tok.count(&tool_text(handler, "weave_explore", symbol)),
+        imports_baseline,
+        imports_tool,
     }
 }
 
@@ -240,7 +283,7 @@ fn median(mut values: Vec<f64>) -> f64 {
 /// `(label, calls, baseline, calls, weave)` per task type, cl100k tokens.
 fn report_tasks(corpus: &str, rows: &[Row]) {
     type Pick = fn(&Row) -> Count;
-    let types: [(&str, usize, Pick, usize, Pick); 4] = [
+    let types: [(&str, usize, Pick, usize, Pick); 5] = [
         (
             "read one function",
             1,
@@ -256,6 +299,13 @@ fn report_tasks(corpus: &str, rows: &[Row]) {
             |r| r.full_file + r.grep,
             1,
             |r| r.explore,
+        ),
+        (
+            "list what a file imports",
+            1,
+            |r| r.imports_baseline,
+            1,
+            |r| r.imports_tool,
         ),
     ];
     println!(
@@ -342,21 +392,19 @@ fn fixed_cost(tok: &Tokenizers, handler: &McpHandler) -> (Count, Count) {
 fn run_corpus(corpus: &str, root: &Path, keep: impl Fn(&Node) -> bool, want: usize) -> Vec<Count> {
     index(root);
     let db = root.join(".weave").join("graph.db");
-    let nodes = SqliteStorage::open_read_only(&db)
-        .unwrap()
-        .all_nodes()
-        .unwrap();
+    let storage = SqliteStorage::open_read_only(&db).unwrap();
+    let nodes = storage.all_nodes().unwrap();
     let handler = McpHandler::open(&db)
         .unwrap()
         .with_weave_dir(root.join(".weave"));
     let tok = Tokenizers::new();
     let files = corpus_files(root);
-    let tasks = pick_tasks(nodes, keep, want);
+    let tasks = pick_tasks(nodes.clone(), keep, want);
     assert!(!tasks.is_empty(), "{corpus}: no measurable symbols");
 
     let rows: Vec<Row> = tasks
         .iter()
-        .map(|n| measure_task(&tok, &handler, &files, n))
+        .map(|n| measure_task(&tok, &handler, &storage, &nodes, &files, n))
         .collect();
     report_tasks(corpus, &rows);
     let (instructions, tools) = fixed_cost(&tok, &handler);
@@ -375,6 +423,8 @@ fn run_corpus(corpus: &str, root: &Path, keep: impl Fn(&Node) -> bool, want: usi
             r.trace,
             r.impact,
             r.explore,
+            r.imports_baseline,
+            r.imports_tool,
         ]);
     }
     samples

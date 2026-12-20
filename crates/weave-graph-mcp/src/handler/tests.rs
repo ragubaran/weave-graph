@@ -470,9 +470,9 @@ fn handle_tools_list() {
 
     let res = handler.handle_message(&msg).unwrap();
     let tools = res.result.unwrap()["tools"].as_array().unwrap().clone();
-    // 8 base tools, +2 with `notes`, +1 each with `vector`, `policy-lint`,
-    // `fts` and `hygiene`.
-    let expected = 8
+    // 9 base tools (includes weave_imports), +2 with `notes`, +1 each with
+    // `vector`, `policy-lint`, `fts` and `hygiene`.
+    let expected = 9
         + if cfg!(feature = "notes") { 2 } else { 0 }
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "policy-lint") { 1 } else { 0 }
@@ -487,6 +487,7 @@ fn handle_tools_list() {
     assert!(names.contains(&"weave_check_freshness"));
     assert!(names.contains(&"weave_verify"));
     assert!(names.contains(&"weave_explore"));
+    assert!(names.contains(&"weave_imports"));
     if cfg!(feature = "vector") {
         assert!(names.contains(&"weave_search_semantic"));
     }

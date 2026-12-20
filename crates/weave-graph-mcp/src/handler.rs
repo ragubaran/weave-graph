@@ -21,6 +21,7 @@ use crate::file_api::weave_file_api;
 use crate::find_all::weave_find_all;
 use crate::freshness::{Freshness, check_freshness};
 use crate::impact_radius::weave_impact_radius;
+use crate::imports::{ImportsArgs, weave_imports};
 #[cfg(feature = "notes")]
 use crate::notes::{PinNoteArgs, weave_pin_note, weave_recall_notes};
 use crate::protocol::{
@@ -391,6 +392,8 @@ impl McpHandler {
         prebuilt local graph. Load all weave_* tools together. Before reading a large file, \
         call weave_file_api for its signatures and line spans, then read only the span you \
         need; a file of a few dozen lines is cheaper to read directly. Before editing a symbol, call weave_impact_radius to see what depends on it. \
+        Before writing a call into another file, call weave_imports to see the real \
+        signature of what you're importing from it, rather than guessing. \
         Use weave_trace_calls for call chains, weave_explore or weave_repo_map with \
         max_tokens for orientation, weave_working_tree_impact and weave_verify after an \
         edit, and weave_check_freshness if answers look stale. Read full source only for behavior questions.";
@@ -448,6 +451,18 @@ impl McpHandler {
                         "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; sheds docs, then signatures, then spans, then names" }
                     },
                     "required": ["paths"]
+                }),
+            },
+            ToolDefinition {
+                name: "weave_imports".to_string(),
+                description: "Use before writing a call into another module: the exported signature of everything this file actually imports, grouped by file.".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Repo-relative file path to list imports for" },
+                        "max_tokens": { "type": "integer", "description": "Token-estimate ceiling; sheds signatures, then spans, then names" }
+                    },
+                    "required": ["path"]
                 }),
             },
             ToolDefinition {
@@ -657,6 +672,7 @@ impl McpHandler {
         let mut tool_result = match name {
             "weave_repo_map" => self.call_repo_map(&args, guard_ref),
             "weave_file_api" => self.call_file_api(&args, guard_ref),
+            "weave_imports" => self.call_imports(&args, guard_ref),
             "weave_trace_calls" => self.call_trace_calls(&args, guard_ref),
             "weave_impact_radius" => self.call_impact_radius(&args, guard_ref),
             "weave_explore" => self.call_explore(&args, guard_ref),
@@ -940,6 +956,33 @@ impl McpHandler {
             text.push_str("(docs unavailable: this session has no repo root)\n");
         }
         CallToolResult::ok(text)
+    }
+
+    fn call_imports(
+        &self,
+        args: &Value,
+        #[cfg_attr(not(feature = "rbac"), expect(unused_variables))] guard: GuardRef,
+    ) -> CallToolResult {
+        let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
+            return CallToolResult::err("Missing 'path' parameter");
+        };
+        let max_tokens = args
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .map(|d| d as usize);
+        #[cfg(feature = "rbac")]
+        let masker = guard.map(|g| move |n: &Node| g.mask_node(n));
+        #[cfg(feature = "rbac")]
+        let mask: Option<&dyn Fn(&Node) -> Node> =
+            masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
+        #[cfg(not(feature = "rbac"))]
+        let mask: Option<&dyn Fn(&Node) -> Node> = None;
+        match weave_imports(&*self.storage.borrow(), ImportsArgs { path }, mask) {
+            Ok(result) => CallToolResult::ok(with_default_ceiling(max_tokens, |max_tokens| {
+                crate::file_api::render_cards(&result.cards, max_tokens)
+            })),
+            Err(e) => CallToolResult::err(format!("error: {e}")),
+        }
     }
 
     fn call_trace_calls(

@@ -13,6 +13,7 @@ mod handler;
 #[cfg(feature = "hygiene")]
 mod hygiene;
 mod impact_radius;
+mod imports;
 #[cfg(feature = "notes")]
 mod notes;
 #[cfg(feature = "policy-lint")]
@@ -34,6 +35,7 @@ pub use file_api::weave_file_api;
 pub use find_all::weave_find_all;
 pub use handler::McpHandler;
 pub use impact_radius::weave_impact_radius;
+pub use imports::{ImportsArgs, weave_imports};
 #[cfg(feature = "policy-lint")]
 pub use policy_lint::weave_policy_lint;
 pub use protocol::{
