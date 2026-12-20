@@ -43,13 +43,13 @@ There are exactly two release tiers. Automated GitHub Releases (`.github/workflo
 
 | Release Tier | Binary / Build Flag | Linux `x86_64` Size, as published | Same build with `--no-default-features` | Included Capabilities |
 | :--- | :--- | ---: | ---: | :--- |
-| **Standard** | `weave` (`--features team`) | `44.51 MiB` | `13.45 MiB` | Core + `lang-extended` (21 extra Tree-sitter grammars), `docs` (Markdown/Obsidian wikilinks & `.canvas`), `federation` (multi-repo contracts & `weave verify`), `fts` (SQLite FTS5 BM25 + `weave_find_all`), `vector` (`sqlite-vec` plumbing) |
-| **Custom** | `weave-custom` (`--features custom`) | `44.95 MiB` | `13.89 MiB` | `team` + `rbac` (query-layer masking + SCIM 2.0), `policy-lint` (`.weave/policy.yaml`), `pr-review` (`weave pr-review`), `hub` + `hub-provenance` (signed snapshot sync), `provenance`, `otel` |
+| **Standard** | `weave` (`--features team`) | `44.50 MiB` | `13.63 MiB` | Core + `lang-extended` (21 extra Tree-sitter grammars), `docs` (Markdown/Obsidian wikilinks & `.canvas`), `federation` (multi-repo contracts & `weave verify`), `fts` (SQLite FTS5 BM25 + `weave_find_all`), `vector` (`sqlite-vec` plumbing), `viz` (`weave viz`), `watch` (`weave watch`) |
+| **Custom** | `weave-custom` (`--features custom`) | `44.95 MiB` | `14.08 MiB` | `team` + `rbac` (query-layer masking + SCIM 2.0), `policy-lint` (`.weave/policy.yaml`), `pr-review` (`weave pr-review`), `hub` + `hub-provenance` (signed snapshot sync), `provenance`, `otel`, `framework-routes` (route extraction for Flask, Spring Boot, Axum, Gin) |
 
 Not release tiers, both built from source:
 
 - **Minimal core build** — `--no-default-features`, `12.84 MiB` on Linux `x86_64`: 8 core Tree-sitter languages + long-tail fallback extractor, SQLite WAL store, `CompactCsr`, `weave query`, `weave blast`, `weave import-scip`, `weave hooks`, 8 unconditional MCP tools. It is the size and memory envelope the CI budget gates measure.
-- **Optional add-ons** — `--features <flag>` on top of either tier (`+28 KiB` for `hygiene`): `hygiene` (AST + SimHash code hygiene), `notes`, `watch`, `viz`, `slm` (`weave ask` / `weave journal`), `http-compression`, `framework-routes`, and `github-auth` (which pulls in `rbac`, so it belongs on Custom). `python` (PyO3 wheel via `maturin`) is its own artifact.
+- **Optional add-ons** — `--features <flag>` on top of either tier (`+28 KiB` for `hygiene`): `hygiene` (AST + SimHash code hygiene), `notes`, `slm` (`weave ask` / `weave journal`), `http-compression`, and `github-auth` (which pulls in `rbac`, so it belongs on Custom). `framework-routes` is also a standalone opt-in on Standard (it ships by default on Custom). `python` (PyO3 wheel via `maturin`) is its own artifact.
 
 ### 2.3 Runtime Topology Modes (`.weave/config.toml`)
 
@@ -294,7 +294,7 @@ Target SLOs are strictly distinguished from empirical measurements verified on a
 | Metric | Target SLO | Verified `v1.0.1` Measurement (Linux `x86_64`) | Status |
 | :--- | :--- | :--- | :--- |
 | **Core Binary Size** (`--no-default-features`) | `< 15.00 MiB` | **`12.84 MiB`** (`13,465,904` B; `9.67 MiB` on macOS ARM64) | **Met** |
-| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): **`44.51 MiB`** (`weave`, `46,674,280` B) / **`44.95 MiB`** (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8) | **Met** (both targets) |
+| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): **`44.51 MiB`** (`weave`, `46,674,280` B) / **`44.95 MiB`** (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8). `team`/`custom` gained default features after `v1.0.1` (§2.2); re-measure at the next tag. | **Met** (both targets) |
 | **500k-Symbol Peak Indexing RSS** | `<= 80.0 MiB` | **`57.0 MiB`** (`scripts/pipeline_rss.sh`, `14.21 s` wall clock) | **Met** |
 | **500k-Symbol MCP Session Peak RSS** | `<= 80.0 MiB` | **`13.0 MiB`** (`200` queries, `3 ms/query` avg) | **Met** |
 | **Local `callers(...)` Query Latency & Recall** | `< 15 ms`, `100%` exact recall | **`7.46–9.06 ms`** CLI (`1.64–2.83 ms/call` batched MCP), **`100.0%`** recall (`8/8` TP) | **Met** |

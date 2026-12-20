@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary (Post-Optimization `b971593`)
 
-1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) builds remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2.
+1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) builds remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2. `team`/`custom` gained default features afterward; current sizes are in §12.12.
 2. **`kubernetes/kubernetes` (`383 MiB` / `32,124` files) — 21× Faster & 33× Smaller DB**:
    - **Core build (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
    - **Custom (`weave-custom`)**: Indexed `18,926` files (`211,159` symbols) in **`2m00.56s` (`120.51 s`)**, **`267.0 MiB`** peak RSS, and **`399.2 MiB`** `.weave/graph.db`.
@@ -32,7 +32,7 @@ Built with `cargo build --release -p weave-graph-cli --no-default-features ...` 
 | **Custom (`custom`)** | `--no-default-features --features custom` | `14,566,984` | `13.89 MiB` | `+1.05 MiB` |
 | **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` | `13.92 MiB` | `+1.08 MiB` (`+28.19 KiB` over `custom`) |
 
-These are 8-language builds. `release.yml` builds without `--no-default-features`, so the published archives include the extended languages; their measured sizes are in §11.2.
+These are 8-language builds, measured at revision `b971593`. `release.yml` builds without `--no-default-features`, so the published archives include the extended languages; their measured sizes are in §11.2. `team`/`custom` gained default features afterward (`viz`/`watch`; `custom` also `framework-routes`); see §12.12 for current sizes.
 
 ---
 
@@ -727,3 +727,15 @@ A synthetic file shows the same limit across languages (`S(` repeated `d` times,
 Every extractor recurses once per AST level, and parser-pool workers had Rust's default 2 MiB stack. Fix: the pool (`bounded_parser_pool`, falling back to default stacks if the host refuses the reservation) and the thread every command runs on now have a 256 MiB stack (`weave_graph_parse::EXTRACT_STACK_BYTES`); the stack is address space, committed only when a deep file uses it. `parser_pool_survives_a_deeply_nested_source_file` (20,000 levels) aborts the test process when the stack size is removed (checked) and passes with it. With the fix, on the working tree, `rust-lang/rust` indexed in 271 s (579 MB peak RSS) and `llvm-project` in 839 s (1.18 GB), the "as shipped" rows of §12.10. Checked on one repository that never overflowed: `golang/go` indexed with the fixed build in 70.9 s at 285.0 MiB peak RSS, against 79.9 s at 296.1 MiB with the `5f818f9` build, with identical node and edge counts (160,747 / 1,397,200). The load average was 0.9 against 1.6, so the time difference is not attributable; the RSS did not rise. One repository, one run.
 
 **Redo on the pushed commit.** Commit `7c6a5dc` (branch `feature/tokenOpt`, the commit carrying this fix) was built fresh and run against the same two clones with no prior `.weave` state. `rust-lang/rust` indexed 42,151 files (459,722 symbols, 1,276,823 edges) in 337.4 s, peak RSS 592.3 MiB, exit 0. `llvm-project` indexed 86,243 files (1,200,071 symbols, 2,993,986 edges) in 899.0 s, peak RSS 1,214.6 MiB, exit 0. Neither overflowed. The wall-clock and RSS differences against the working-tree run above are within the VM-noise range already noted for §12.10 (shared, variable load); no node or edge count is comparable across the two rows, since §12.10 reads nodes/edges from the finished database and this run reports the CLI's own extraction-time symbol/edge counts.
+
+### 12.12 `team`/`custom` Gain `viz`, `watch`, `framework-routes` as Defaults (2026-12-20)
+
+After §2's revision `b971593`, `weave-graph-cli/Cargo.toml` changed `team = [..., "viz", "watch"]` and `custom = [..., "framework-routes"]` (`custom` already inherits `team`). Rebuilt fresh on the same VM, `--no-default-features`:
+
+| Build | Cargo Features | Binary Size (Bytes) | Binary Size (MiB) | Delta vs §2's row |
+| :--- | :--- | ---: | ---: | ---: |
+| **Standard (`team`)** | `--no-default-features --features team` | `14,291,368` | `13.63 MiB` | `+182.88 KiB` |
+| **Custom (`custom`)** | `--no-default-features --features custom` | `14,759,656` | `14.08 MiB` | `+188.16 KiB` |
+| **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,789,672` | `14.10 MiB` | `+189.28 KiB` |
+
+`cargo fmt --check`, `cargo clippy --workspace --all-targets --features custom -- -D warnings`, `cargo test --workspace --features custom`, `scripts/verify_envelope.sh` (6/6) and `scripts/feature_isolation.sh viz watch framework-routes` (PASS, `rss_kb` within 128 KB of `default`, `query_us` within +25%) all pass on this build. Published-archive sizes (Cargo defaults on, extended languages) are `46,662,728` B (`weave`, 44.50 MiB) and `47,130,728` B (`weave-custom`, 44.95 MiB), against §11.2's `v1.0.1` figures of `46,674,280` B / `47,135,176` B — both slightly smaller, not larger; `viz` adds no code of its own, `watch`/`framework-routes` are small next to `lang-extended`'s 21 grammars, and other code changed between the two builds (ROBUST-01's stack handling, GRAPH-04's new symbol kind), so the net direction here is not attributable to this feature change alone.

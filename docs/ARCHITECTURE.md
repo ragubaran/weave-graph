@@ -93,18 +93,18 @@ There are two release tiers, each a prebuilt binary (`.github/workflows/release.
 | `otel` | Custom | **Default** (`custom`) | `--features otel` | OTLP JSON trace import (`weave traces`) and graph overlays |
 | `hygiene` | Standard, Custom | **Optional** | `--features hygiene` | AST + 40-dim SimHash code hygiene scorer (`weave hygiene`, `weave_hygiene`) |
 | `notes` | Standard, Custom | **Optional** | `--features notes` | Pinned notes (`weave_pin_note`, `weave_recall_notes`) |
-| `watch` | Standard, Custom | **Optional** | `--features watch` | Background file watcher |
-| `viz` | Standard, Custom | **Optional** | `--features viz` | `weave viz` browser graph viewer |
+| `watch` | Standard, Custom | **Default** (`team`) | `--features watch` | Background file watcher |
+| `viz` | Standard, Custom | **Default** (`team`) | `--features viz` | `weave viz` browser graph viewer |
 | `slm` | Standard, Custom | **Optional** | `--features slm` | Local SLM intent router (`weave ask`, `weave slm`, `weave journal`) |
-| `framework-routes` | Standard, Custom | **Optional** | `--features framework-routes` | `route` nodes and handler edges for Flask (Python), Spring Boot (Java), Axum (Rust), and Gin (Go) |
+| `framework-routes` | Standard, Custom | **Default** on Custom, **Optional** on Standard | `--features framework-routes` | `route` nodes and handler edges for Flask (Python), Spring Boot (Java), Axum (Rust), and Gin (Go) |
 | `http-compression` | Standard, Custom | **Optional** | `--features http-compression` | gzip negotiation on the MCP HTTP transport |
 | `github-auth` | Custom | **Optional** | `--features github-auth` | GitHub identity lookup for `rbac` actor resolution; implies `rbac`, so it is not a clean add-on to a Standard build |
 
 Optional features are in neither bundle; they layer onto either tier, e.g. `--features team,notes` or `--features custom,slm`. The per-feature availability, including the cases above that differ, is in [features.md](product/features.md).
 
 Convenience bundles in `crates/weave-graph-cli/Cargo.toml`:
-- `team = ["docs", "federation", "fts", "vector"]` (`weave` release binary)
-- `custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review"]` (`weave-custom` release binary)
+- `team = ["docs", "federation", "fts", "vector", "viz", "watch"]` (`weave` release binary)
+- `custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review", "framework-routes"]` (`weave-custom` release binary)
 
 ---
 

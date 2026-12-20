@@ -186,7 +186,7 @@ weave import-scip <scip-file> [--path <dir>]
 
 ---
 
-## Standard Tier (`weave`, `--features team` = `docs` + `federation` + `fts` + `vector`)
+## Standard Tier (`weave`, `--features team` = `docs` + `federation` + `fts` + `vector` + `viz` + `watch`)
 
 Enables cross-repository composition and Markdown knowledge graphs without network calls or central servers.
 
@@ -275,25 +275,6 @@ weave search "<query>" [--limit <n>] [--semantic] [--path <dir>]
   similarity path. The current provider is deterministic mock groundwork; do
   not interpret results as learned BGE relevance.
 
----
-
-## Optional Add-Ons (`notes`, `watch`, `viz`, `slm`, `hygiene`; layer onto either tier from source)
-
-Captures developer knowledge, automates background updates, and enhances visualization.
-
-### `weave note pin` & `weave note list` (feature: `notes`)
-
-Pins persistent architectural decisions or debugging notes directly to graph symbols.
-
-```bash
-weave note pin [--keep] [--kind <category>] <symbol> <text> [--path <dir>]
-weave note list [--path <dir>]
-```
-
-- Ephemeral by default (24-hour TTL).
-- `--keep`: Crystallizes the note (never expires; tracked via content hash staleness).
-- Automatically reattached across reindexing via monikers. If a symbol is deleted, the note is marked as `[orphaned]` rather than deleted.
-
 ### `weave index --watch` (feature: `watch`)
 
 Watches the local filesystem for changes, debouncing rapid edits into atomic incremental updates.
@@ -313,6 +294,25 @@ weave viz [--open <bool>] [--port <port>] [--path <dir>]
 ```
 
 - Operates in static `file://` mode or local HTTP server mode (`[viz] report_type = "server"`).
+
+---
+
+## Optional Add-Ons (`notes`, `slm`, `hygiene`; layer onto either tier from source)
+
+Captures developer knowledge and enhances code-hygiene review. `framework-routes` (route/handler extraction for Flask, Spring Boot, Axum, and Gin, folded transparently into `weave index` with no dedicated flag) is also a standalone opt-in here on Standard — it ships by default on Custom (below).
+
+### `weave note pin` & `weave note list` (feature: `notes`)
+
+Pins persistent architectural decisions or debugging notes directly to graph symbols.
+
+```bash
+weave note pin [--keep] [--kind <category>] <symbol> <text> [--path <dir>]
+weave note list [--path <dir>]
+```
+
+- Ephemeral by default (24-hour TTL).
+- `--keep`: Crystallizes the note (never expires; tracked via content hash staleness).
+- Automatically reattached across reindexing via monikers. If a symbol is deleted, the note is marked as `[orphaned]` rather than deleted.
 
 ### `weave ask`, `weave slm`, `weave journal` (feature: `slm`)
 
@@ -337,7 +337,7 @@ weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [-
 
 ---
 
-## Custom Tier (`weave-custom`, `--features custom`)
+## Custom Tier (`weave-custom`, `--features custom`, which also bundles `framework-routes`)
 
 Enterprise capabilities for centralized deployment, security boundaries, telemetry, and CI acceleration.
 
@@ -438,9 +438,9 @@ weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>
 |                         | `[storage]`          | `home = "/path/to/vault"` (also settable via `WEAVE_HOME`)                                                                                                                    |
 | **Standard** (`team`)   | `[federation]`       | `linked_repos = ["../repo-b"]`, `staleness_policy = "strict"` (`warn`/`strict`/`ignore`)                                                                                      |
 |                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes)                                                                                        |
-| **Optional add-ons**    | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
+|                         | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
 |                         | `[report]` / `[viz]` | `format = "all"`, `auto_open = false`, `report_type = "static"`                                                                                                               |
-|                         | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |
+| **Optional add-ons**    | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |
 | **Custom**              | `[rbac.users]`       | `<subject> = ["internal"]` bypasses masking; `["allow-drift"]` grants waiver permission; any other role name is an unprivileged label (see §6 in the Configuration Reference) |
 |                         | `[rbac]`             | `require_identity = true` — refuses to start `weave serve --mcp` without `--as` (same as `--require-as`)                                                                      |
 |                         | `[rbac.scim]`        | `token = "<secret>"` — requires a matching `Authorization: Bearer` header on every `weave rbac serve-scim` request                                                            |

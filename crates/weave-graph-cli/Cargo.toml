@@ -59,11 +59,9 @@ notes = ["weave-graph-core/notes", "weave-graph-mcp/notes"]
 # of there being something in `default` to opt out of for the first time.
 default = ["lang-extended"]
 lang-extended = ["weave-graph-parse/lang-extended"]
-# Standalone opt-in, deliberately not in `team`/`custom`/`default`: the
-# Flask-route pilot (impl.md P10.8) is a scoped single-framework pilot, not
-# a general product surface yet. Forwarding it is all this needs — route
-# nodes/edges flow through the existing generic `Node.kind`/`Edge.kind`
-# string pipeline, no CLI-side special-casing required.
+# Route nodes/edges flow through the existing generic `Node.kind`/`Edge.kind`
+# string pipeline, no CLI-side special-casing required. Standalone opt-in
+# on Standard; shipped by default on Custom (see `custom` below).
 framework-routes = ["weave-graph-parse/framework-routes"]
 hub = ["dep:weave-graph-hub"]
 hub-provenance = ["hub", "weave-graph-hub/hub-provenance"]
@@ -87,6 +85,6 @@ viz = []
 # optional add-on (unlocks one more finding source), not forced.
 pr-review = ["federation"]
 hygiene = ["weave-graph-core/hygiene", "weave-graph-parse/hygiene", "weave-graph-mcp/hygiene"]
-team = ["docs", "federation", "fts", "vector"]
-custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review"]
+team = ["docs", "federation", "fts", "vector", "viz", "watch"]
+custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review", "framework-routes"]
 watch = ["dep:notify"]
