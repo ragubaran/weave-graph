@@ -66,11 +66,12 @@ fn full_reindex_indexes_symbols_and_cross_file_edges() {
     let stats = full_reindex(fx.root(), &fx.weave_dir, &fx.active_db, &files).unwrap();
 
     assert_eq!(stats.files, 2);
-    assert_eq!(stats.symbols, 2);
+    // +2 for each file's own `<module>` anchor node (GRAPH-06).
+    assert_eq!(stats.symbols, 4);
     assert_eq!(stats.edges, 1);
 
     let storage = fx.storage();
-    assert_eq!(storage.all_nodes().unwrap().len(), 2);
+    assert_eq!(storage.all_nodes().unwrap().len(), 4);
     assert_eq!(storage.all_edges().unwrap().len(), 1);
 }
 
@@ -416,7 +417,9 @@ fn failed_incremental_promotion_preserves_the_active_graph() {
         .into_iter()
         .map(|node| node.symbol)
         .collect();
-    assert_eq!(symbols, ["helper"]);
+    // "<module>" is the file's own anchor node every structural edge
+    // resolves against (GRAPH-06); one is written alongside "helper".
+    assert_eq!(symbols, ["helper", "<module>"]);
 }
 
 #[test]
@@ -461,9 +464,10 @@ fn unparseable_unsupported_and_unreadable_files_are_skipped_not_fatal() {
         .map(|n| n.symbol)
         .collect();
     // good.rs parses; broken.rs error-recovers a symbol (tree-sitter is
-    // tolerant); blob.bin and the vanished file contribute nothing.
+    // tolerant); blob.bin and the vanished file contribute nothing. Each
+    // parsed file also writes its own "<module>" anchor node (GRAPH-06).
     assert!(symbols.contains(&"fine".to_string()), "{symbols:?}");
-    assert_eq!(symbols.len(), 3, "{symbols:?}");
+    assert_eq!(symbols.len(), 6, "{symbols:?}");
 }
 
 /// A leftover `.rebuild` file from a crashed previous run is replaced, not

@@ -85,6 +85,26 @@ pub(crate) fn rel_path(root: &Path, path: &Path) -> String {
         .to_string()
 }
 
+/// Every extractor that records a file-level `IMPORTS`/structural edge uses
+/// `format!("{path}#<module>")` (`moniker::build(path, "<module>")`) as that
+/// edge's source, assuming a node exists there to resolve against. None
+/// ever did: this anchor closes that gap (GRAPH-06). `line_start`/`line_end`
+/// of 0 keep it outside every real line range, so hunk-based "touched"
+/// detection and FTS/vector body extraction (`source_span`'s `start < end`
+/// check) both skip it on their own.
+fn module_node(rel: &str) -> Node {
+    Node {
+        id: 0,
+        repo_id: "local".to_string(),
+        path: rel.to_string(),
+        symbol: "<module>".to_string(),
+        kind: "module".to_string(),
+        line_start: 0,
+        line_end: 0,
+        signature: String::new(),
+    }
+}
+
 /// Parses every discoverable file under `root`. Shared by both reindex
 /// paths — parsing is cheap (microseconds per file, per `parser_throughput`
 /// benches); what `should_bail_out` guards against is SQL write volume on
@@ -328,7 +348,7 @@ fn upsert_all_nodes(
         budget.parse_chunk,
         budget.worker_threads,
         |rel, parsed| {
-            parsed
+            let mut nodes = parsed
                 .symbols
                 .iter()
                 .map(|symbol| Node {
@@ -341,7 +361,9 @@ fn upsert_all_nodes(
                     line_end: symbol.line_end,
                     signature: symbol.signature.clone(),
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            nodes.push(module_node(rel));
+            nodes
         },
         |rel, nodes: Vec<Node>| {
             let node_ids = storage.upsert_nodes(&nodes)?;
@@ -808,7 +830,7 @@ pub(crate) fn full_reindex(
         budget.parse_chunk,
         budget.worker_threads,
         |rel, parsed| {
-            let nodes = parsed
+            let mut nodes = parsed
                 .symbols
                 .iter()
                 .map(|symbol| Node {
@@ -822,6 +844,7 @@ pub(crate) fn full_reindex(
                     signature: symbol.signature.clone(),
                 })
                 .collect::<Vec<_>>();
+            nodes.push(module_node(rel));
             (
                 nodes,
                 parsed.calls.clone(),

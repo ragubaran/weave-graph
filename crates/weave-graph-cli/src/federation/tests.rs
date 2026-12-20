@@ -125,9 +125,10 @@ fn linking_two_repos_with_a_name_collision_keeps_both_isolated() {
     let nodes_b = storage_b.all_nodes().unwrap();
 
     // Each repo's own on-disk graph is untouched by composition — `weave
-    // link` reads, it never mutates either source repo.
-    assert_eq!(nodes_a.len(), 1);
-    assert_eq!(nodes_b.len(), 1);
+    // link` reads, it never mutates either source repo. 2, not 1: "helper"
+    // plus the file's own "<module>" anchor node (GRAPH-06).
+    assert_eq!(nodes_a.len(), 2);
+    assert_eq!(nodes_b.len(), 2);
     assert_eq!(nodes_a[0].symbol, "helper");
     assert_eq!(nodes_b[0].symbol, "helper");
 

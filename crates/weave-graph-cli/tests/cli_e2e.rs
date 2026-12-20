@@ -1512,7 +1512,9 @@ fn test_cli_index_watch_auto_reindexes_on_file_change() {
         .arg("status")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Total Symbols:  2"));
+        // "only_fn", "added_fn", plus the file's own "<module>" anchor
+        // (GRAPH-06).
+        .stdout(predicate::str::contains("Total Symbols:  3"));
 }
 
 /// A change whose blast radius meets/exceeds `[watch] blast_radius_ceiling`
@@ -1573,7 +1575,8 @@ fn test_cli_index_watch_defers_a_large_blast_radius_change() {
         .arg("status")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Total Symbols:  3"))
+        // 3 real symbols plus the file's own "<module>" anchor (GRAPH-06).
+        .stdout(predicate::str::contains("Total Symbols:  4"))
         .stdout(predicate::str::contains("blast radius pending"));
 
     // A manual `weave index` clears the marker and picks up the change.
@@ -1589,7 +1592,8 @@ fn test_cli_index_watch_defers_a_large_blast_radius_change() {
         .arg("status")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Total Symbols:  4"))
+        // 4 real symbols plus the file's own "<module>" anchor (GRAPH-06).
+        .stdout(predicate::str::contains("Total Symbols:  5"))
         .stdout(predicate::str::contains("blast radius pending").not());
 }
 
@@ -1754,8 +1758,11 @@ fn test_cli_rbac_masks_consistently_across_query_report_export_and_mcp() {
             .success();
         let report_md =
             std::fs::read_to_string(root.join(".weave/report/WEAVE_REPORT.md")).unwrap();
+        // An internal identity also sees the file's own "<module>" anchor
+        // node (GRAPH-06); its empty signature never passes the Rust
+        // visibility rule, so a masked identity's count is unaffected.
         let expected_total = if sees_private {
-            "Total symbols: 2"
+            "Total symbols: 3"
         } else {
             "Total symbols: 1"
         };
@@ -2070,7 +2077,8 @@ fn test_cli_incremental_index_and_fast_path_over_git() {
         .arg("status")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Total Symbols:  2"));
+        // "first", "second", plus the file's own "<module>" anchor (GRAPH-06).
+        .stdout(predicate::str::contains("Total Symbols:  3"));
 
     // Re-indexing the same commit takes the fast path.
     Command::cargo_bin("weave")
