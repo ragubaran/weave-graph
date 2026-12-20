@@ -88,19 +88,57 @@ fn a_masked_target_is_hidden_from_the_listing() {
         .upsert_edge(&edge(anchor, target, "IMPORTS"))
         .unwrap();
 
-    let mask = |n: &Node| Node {
-        id: n.id,
-        repo_id: n.repo_id.clone(),
-        path: "<rbac: hidden>".to_string(),
-        symbol: "<rbac: hidden>".to_string(),
-        kind: "<rbac: hidden>".to_string(),
-        line_start: 0,
-        line_end: 0,
-        signature: String::new(),
+    let mask = |n: &Node| {
+        if n.path != "secret.rs" {
+            return n.clone();
+        }
+        Node {
+            id: n.id,
+            repo_id: n.repo_id.clone(),
+            path: "<rbac: hidden>".to_string(),
+            symbol: "<rbac: hidden>".to_string(),
+            kind: "<rbac: hidden>".to_string(),
+            line_start: 0,
+            line_end: 0,
+            signature: String::new(),
+        }
     };
     let result = weave_imports(&storage, ImportsArgs { path: "a.rs" }, Some(&mask)).unwrap();
 
     assert_eq!(result.cards.len(), 1);
     assert_eq!(result.cards[0].path, "<rbac: hidden>");
     assert_eq!(result.cards[0].symbols[0].symbol, "<rbac: hidden>");
+}
+
+#[test]
+fn a_hidden_anchor_file_returns_no_cards_even_for_a_visible_target() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let anchor = storage
+        .upsert_node(&node("secret.rs", "<module>", "module"))
+        .unwrap();
+    let target = storage
+        .upsert_node(&node("b.rs", "helper", "function"))
+        .unwrap();
+    storage
+        .upsert_edge(&edge(anchor, target, "IMPORTS"))
+        .unwrap();
+
+    let mask = |n: &Node| {
+        if n.path != "secret.rs" {
+            return n.clone();
+        }
+        Node {
+            id: n.id,
+            repo_id: n.repo_id.clone(),
+            path: "<rbac: hidden>".to_string(),
+            symbol: "<rbac: hidden>".to_string(),
+            kind: "<rbac: hidden>".to_string(),
+            line_start: 0,
+            line_end: 0,
+            signature: String::new(),
+        }
+    };
+    let result = weave_imports(&storage, ImportsArgs { path: "secret.rs" }, Some(&mask)).unwrap();
+
+    assert!(result.cards.is_empty());
 }

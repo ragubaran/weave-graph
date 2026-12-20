@@ -27,6 +27,12 @@ pub fn weave_imports(
     else {
         return Ok(FileApiResult { cards: vec![] });
     };
+    // A hidden anchor means the queried file itself is out of this
+    // viewer's scope: its import list is part of its own structure, not
+    // the (separately masked) targets', so nothing is returned at all.
+    if mask.is_some_and(|m| m(anchor).path != anchor.path) {
+        return Ok(FileApiResult { cards: vec![] });
+    }
 
     let mut by_path: BTreeMap<String, Vec<SymbolEntry>> = BTreeMap::new();
     for edge in storage.get_edges(anchor.id)? {
