@@ -766,4 +766,27 @@ Reviewing the `Blast-Radius Review` CI job's own posted comment (commit `575ddf0
 
 Module labels were spot-checked across 3 repeated runs of the same diff: identical label assignment and ordering every time (previously non-deterministic on a tie). `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --features custom,hygiene -- -D warnings`, `cargo clippy --workspace --all-targets -- -D warnings` (default features), `cargo build --workspace --no-default-features`, and `cargo test --workspace --features custom,hygiene` (514/514 in `weave-graph-cli`, 0 failed) and `cargo test --workspace -p weave-graph-cli` (default features, 232/232) all pass. `cargo llvm-cov --package weave-graph-cli --features custom,hygiene --summary-only`: 92.38% line coverage crate-wide (above the 90% floor; the newest files, `blast/render.rs` 91.13% and `pr_review/render.rs` 83.61%, are both under the crate average but the crate total clears the gate).
 
-**Not done**: GRAPH-05 itself (the 97 of the 1,243 Rust phantom names that are this repo's own unindexed `enum`/`trait`/`type`-alias/`union` names) stays open — this change only stops misclassifying the resulting noise as a `warning`, it does not index those item kinds.
+**Not done at the time**: GRAPH-05 itself (the 97 of the 1,243 Rust phantom names that are this repo's own unindexed `enum`/`trait`/`type`-alias/`union` names) stayed open — this change only stopped misclassifying the resulting noise as a `warning`, it did not index those item kinds. Closed next, §12.14.
+
+### 12.14 GRAPH-05 — Rust `enum`/`trait`/`type`/`union`/`macro_rules!` Indexed (2026-12-20)
+
+`extract/rust.rs` indexed only `struct`, `function` (free and `impl`-scoped), `const` and `static` items — the same shape of gap GRAPH-04 closed for `const`. Fixed: new `walk()` match arms record `enum_item`/`union_item` as `SymbolKind::Enum`/`Union`, `type_item` as `SymbolKind::TypeAlias`, `macro_definition` as `SymbolKind::Macro`, and `trait_item` as `SymbolKind::Trait` — the last also pushes its own scope before recursing into its body, so a trait's default-method symbols qualify under the trait name the same way an `impl` block's methods already do. No other `SymbolKind`-matching code in the workspace (`contract::visibility_rule`, `blast::is_runnable_test`, `rbac`) exhaustively matches the enum, so the five new variants needed no changes outside the extractor and `model.rs`'s own `as_str()`.
+
+**Real-repository before/after** (this repo's own source, fresh `git clone` at the pre-fix tip `e39b8a3` vs. the same tree with the fix, both `weave init --mode single && weave index`):
+
+| Metric | Before | After | Delta |
+| :--- | ---: | ---: | ---: |
+| Symbols (extraction stage) | 4,325 | 4,411 | `+86` |
+| Edges (extraction stage) | 23,709 | 23,851 | `+142` |
+| Total symbols (incl. docs/markdown) | 4,344 | 4,430 | `+86` |
+| Total edges | 25,165 | 25,345 | `+180` |
+
+The 86 new symbols: 45 `enum`, 27 `type_alias`, 12 `trait`, 1 `union`, 1 `macro`. The edge increase is larger than the new-symbol count because an `impl Trait for Type` block's `IMPLEMENTS` edge previously had no trait symbol to resolve against — indexing the trait gives the resolver a real target, confirmed live: `resolve::tests::implements_edge_resolves_to_the_trait_symbol` (`weave-graph-parse/src/resolve/tests.rs`) used to document the miss (`trait Greet {}` indexed nothing, so the `IMPLEMENTS` edge could never resolve) and now asserts the opposite — the edge resolves to `a.rs#Greet`.
+
+**Exit criterion met** (the doc's own stated closure: re-run P18.15 and the §11–§12 footprint measurements):
+
+- P18.15 (`weave-graph-core`, five real mutations): recall held at 9/9 (1.00) — none of the five mutated functions are inside the new item kinds, so this confirms no regression, not a new win.
+- 500k-symbol synthetic memory gate (`scripts/pipeline_rss.sh`): 60 MiB indexing / 24 MiB MCP session, both inside the 80 MiB budget — unaffected, as expected: the synthetic corpus is `pub fn symbol_N() {}` only, with no enum/trait/union/type/macro items to exercise the new code.
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (default features) and `--features custom,hygiene -- -D warnings`, `cargo build --workspace --no-default-features`, `cargo test --workspace` (232/232 default) and `--features custom,hygiene` (514/514) all pass. `cargo llvm-cov --package weave-graph-parse --all-features --summary-only` (after `cargo llvm-cov clean --workspace` — mixing a plain `cargo build`/`test` with an instrumented `llvm-cov` build in the same target directory silently stales the profile data and under-reports every file, the cause of an initial 55% reading for `extract/rust.rs` that a clean rebuild corrected): 90.41% total lines, above the 90% floor.
+
+**Limitation**: trait method *declarations* without a body (`fn bye(&self) -> String;`, parsed as `function_signature_item`, a distinct tree-sitter node from `function_item`) are still not indexed as symbols — a narrower, separately named gap this fix did not take on.

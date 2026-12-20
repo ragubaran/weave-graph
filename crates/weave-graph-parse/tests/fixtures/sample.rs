@@ -27,3 +27,21 @@ impl Farewell for Greeter {
 fn format_name(name: &str) -> String {
     name.to_string()
 }
+
+pub enum Status {
+    Active,
+    Inactive,
+}
+
+pub type StatusAlias = Status;
+
+union Raw {
+    i: i32,
+    f: f32,
+}
+
+macro_rules! double {
+    ($x:expr) => {
+        $x * 2
+    };
+}

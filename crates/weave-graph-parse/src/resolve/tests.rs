@@ -143,10 +143,14 @@ fn implements_edge_resolves_to_the_trait_symbol() {
     let mut index = ProjectIndex::new();
     index.add_file(&a);
 
-    // `trait Greet {}` has no `fn`, so our extractor (functions/structs
-    // only) won't have indexed it as a symbol — this documents that:
-    // no candidate, no edge, not a crash.
-    assert!(index.resolve(&a).0.iter().all(|e| e.kind != "IMPLEMENTS"));
+    let edges = index.resolve(&a);
+    assert!(
+        edges
+            .0
+            .iter()
+            .any(|e| e.kind == "IMPLEMENTS" && e.target_moniker == "a.rs#Greet"),
+        "impl Greet for Bar must resolve IMPLEMENTS to the indexed Greet trait symbol"
+    );
 }
 
 #[test]

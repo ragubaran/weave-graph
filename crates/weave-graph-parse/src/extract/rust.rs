@@ -202,6 +202,61 @@ fn walk(node: Node, source: &[u8], path: &str, scope: &[String], file: &mut Pars
                     walk(body, source, path, &inner_scope, file);
                 }
             }
+            "enum_item" | "union_item" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    let kind = if child.kind() == "enum_item" {
+                        SymbolKind::Enum
+                    } else {
+                        SymbolKind::Union
+                    };
+                    push_symbol(child, source, path, scope, text(name, source), kind, file);
+                }
+            }
+            "type_item" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    push_symbol(
+                        child,
+                        source,
+                        path,
+                        scope,
+                        text(name, source),
+                        SymbolKind::TypeAlias,
+                        file,
+                    );
+                }
+            }
+            "macro_definition" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    push_symbol(
+                        child,
+                        source,
+                        path,
+                        scope,
+                        text(name, source),
+                        SymbolKind::Macro,
+                        file,
+                    );
+                }
+            }
+            "trait_item" => {
+                let Some(name) = child.child_by_field_name("name") else {
+                    continue;
+                };
+                push_symbol(
+                    child,
+                    source,
+                    path,
+                    scope,
+                    text(name, source),
+                    SymbolKind::Trait,
+                    file,
+                );
+                let mut inner_scope = scope.to_vec();
+                inner_scope.push(text(name, source).to_string());
+                if let Some(body) = child.child_by_field_name("body") {
+                    walk(body, source, path, &inner_scope, file);
+                }
+            }
             "const_item" | "static_item" => {
                 if let Some(name) = child.child_by_field_name("name") {
                     push_symbol(
