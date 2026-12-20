@@ -772,3 +772,106 @@ fn pr_review_runs_table_is_empty_on_a_fresh_database() {
     let storage = SqliteStorage::open_in_memory().unwrap();
     assert!(storage.list_pr_review_runs(10).unwrap().is_empty());
 }
+
+#[test]
+fn source_and_short_symbol_lookups_resolve_across_an_edge() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let caller = storage
+        .upsert_node(&node("r", "src/a.rs", "caller", 1))
+        .unwrap();
+    let callee = storage
+        .upsert_node(&node("r", "src/b.rs", "Thing::method", 10))
+        .unwrap();
+    storage.upsert_edge(&edge(caller, callee, "CALLS")).unwrap();
+
+    let sources = storage
+        .source_paths_for_target_paths("r", &["src/b.rs".to_string()])
+        .unwrap();
+    assert_eq!(sources, HashSet::from(["src/a.rs".to_string()]));
+
+    let names = storage
+        .short_symbol_names_for_paths("r", &["src/b.rs".to_string()])
+        .unwrap();
+    assert_eq!(names, HashSet::from(["method".to_string()]));
+}
+
+#[test]
+fn drop_non_unique_indexes_then_recreate_restores_them() {
+    let storage = SqliteStorage::open_in_memory().unwrap();
+    let dropped = storage.drop_non_unique_indexes(&["nodes"]).unwrap();
+    assert!(
+        !dropped.is_empty(),
+        "nodes has non-unique indexes to drop in the base schema"
+    );
+
+    let remaining: i64 = storage
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' \
+             AND sql NOT LIKE 'CREATE UNIQUE INDEX%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+
+    storage.recreate_indexes(&dropped).unwrap();
+    let restored: i64 = storage
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' \
+             AND sql NOT LIKE 'CREATE UNIQUE INDEX%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(restored, dropped.len() as i64);
+}
+
+#[test]
+fn search_nodes_literal_matches_symbol_signature_and_path_case_insensitively() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    storage
+        .upsert_node(&node("r", "src/widget.rs", "Widget::render", 1))
+        .unwrap();
+    storage
+        .upsert_node(&node("r", "src/other.rs", "unrelated", 1))
+        .unwrap();
+
+    let hits = storage.search_nodes_literal("widget", 10, None).unwrap();
+    let symbols: Vec<&str> = hits.iter().map(|n| n.symbol.as_str()).collect();
+    assert_eq!(symbols, vec!["Widget::render"]);
+}
+
+#[test]
+fn search_nodes_literal_respects_a_visibility_filter_and_the_limit() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    for i in 0..3 {
+        storage
+            .upsert_node(&node("r", "src/lib.rs", &format!("match_{i}"), i + 1))
+            .unwrap();
+    }
+
+    let hits = storage.search_nodes_literal("match", 2, None).unwrap();
+    assert_eq!(hits.len(), 2);
+
+    let visible = |n: &Node| n.symbol != "match_0";
+    let filtered = storage
+        .search_nodes_literal("match", 10, Some(&visible))
+        .unwrap();
+    assert_eq!(filtered.len(), 2);
+    assert!(filtered.iter().all(|n| n.symbol != "match_0"));
+}
+
+#[test]
+fn node_count_reflects_upserts() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    assert_eq!(storage.node_count().unwrap(), 0);
+    storage
+        .upsert_node(&node("r", "src/lib.rs", "foo", 1))
+        .unwrap();
+    storage
+        .upsert_node(&node("r", "src/lib.rs", "bar", 5))
+        .unwrap();
+    assert_eq!(storage.node_count().unwrap(), 2);
+}

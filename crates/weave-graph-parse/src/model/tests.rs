@@ -8,6 +8,7 @@ fn symbol_kind_as_str_matches_the_schema_kind_column_contract() {
     assert_eq!(SymbolKind::Class.as_str(), "class");
     assert_eq!(SymbolKind::Interface.as_str(), "interface");
     assert_eq!(SymbolKind::Impl.as_str(), "impl");
+    assert_eq!(SymbolKind::Constant.as_str(), "constant");
 }
 
 #[test]

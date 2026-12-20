@@ -721,3 +721,22 @@ fn path_is_excluded_matches_exact_and_directory_prefixes_only() {
     );
     assert!(!path_is_excluded("src/lib.rs", "vendor"));
 }
+
+#[test]
+fn parser_pool_survives_a_deeply_nested_source_file() {
+    let fixture = Fixture::new();
+    let depth = 20_000;
+    let source = format!(
+        "fn main() {{ let x = {}Z{}; }}",
+        "S(".repeat(depth),
+        ")".repeat(depth)
+    );
+    fixture.write("deep.rs", &source);
+    let files = fixture.discovered_files(&["deep.rs"]);
+
+    let pool = bounded_parser_pool(2).unwrap();
+    let parsed = parse_chunk_mapped(&pool, fixture.root(), &files, &|_, file| file.calls.len());
+
+    assert_eq!(parsed.len(), 1);
+    assert!(parsed[0].1.is_some_and(|calls| calls >= depth));
+}

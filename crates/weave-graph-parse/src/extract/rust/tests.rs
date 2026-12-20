@@ -1,5 +1,5 @@
 use crate::language::Language;
-use crate::model::StructuralEdgeKind;
+use crate::model::{StructuralEdgeKind, SymbolKind};
 use crate::parser::SourceParser;
 
 fn parse(source: &str) -> crate::model::ParsedFile {
@@ -14,6 +14,23 @@ fn nested_modules_qualify_symbols_by_full_module_path() {
     let file = parse("mod outer { fn f() {} mod inner { fn g() {} } }");
     let names: Vec<&str> = file.symbols.iter().map(|s| s.symbol.as_str()).collect();
     assert_eq!(names, vec!["outer::f", "outer::inner::g"]);
+}
+
+#[test]
+fn top_level_const_and_static_are_indexed_as_constant_symbols() {
+    let file = parse("const SUMMARY_CHARS: usize = 160;\nstatic COUNTER: i32 = 0;");
+    let found: Vec<(&str, SymbolKind)> = file
+        .symbols
+        .iter()
+        .map(|s| (s.symbol.as_str(), s.kind))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("SUMMARY_CHARS", SymbolKind::Constant),
+            ("COUNTER", SymbolKind::Constant),
+        ]
+    );
 }
 
 #[test]

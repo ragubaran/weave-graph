@@ -17,8 +17,8 @@ use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
 #[cfg(all(feature = "fts", feature = "lang-extended"))]
 use weave_graph_parse::Language;
 use weave_graph_parse::{
-    ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
-    parse_file,
+    EXTRACT_STACK_BYTES, ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge,
+    StructuralEdgeKind, parse_file,
 };
 use weave_graph_store_sqlite::SqliteStorage;
 
@@ -181,9 +181,12 @@ fn restart_staged_write(
 }
 
 fn bounded_parser_pool(worker_threads: usize) -> Result<ThreadPool, StorageError> {
-    ThreadPoolBuilder::new()
-        .num_threads(worker_threads.max(1))
+    let builder = || ThreadPoolBuilder::new().num_threads(worker_threads.max(1));
+    // A host that refuses the large stack reservation still gets a pool.
+    builder()
+        .stack_size(EXTRACT_STACK_BYTES)
         .build()
+        .or_else(|_| builder().build())
         .map_err(|error| StorageError::Backend(format!("could not start parser pool: {error}")))
 }
 

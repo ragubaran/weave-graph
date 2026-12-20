@@ -21,5 +21,5 @@ pub use model::{
     ImportedSymbol, ParsedFile, RawCall, RawStructuralEdge, StructuralEdgeKind, SymbolKind,
     WiringCard,
 };
-pub use parser::{ParseError, SourceParser, parse_file};
+pub use parser::{EXTRACT_STACK_BYTES, ParseError, SourceParser, parse_file};
 pub use resolve::{ProjectIndex, ResolutionKind, ResolvedEdge};

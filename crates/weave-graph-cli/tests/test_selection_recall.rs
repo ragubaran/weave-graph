@@ -239,12 +239,9 @@ fn test_selection_recall_on_weave_graph_core() {
         mutations.len()
     );
     println!(
-        "\nA real gap this run surfaced (checked live, not guessed): the one remaining miss \
-         mutates `const SUMMARY_CHARS`, a top-level `const` item the Rust extractor never \
-         indexes as a symbol at all — `weave_working_tree_impact`'s \"innermost symbol \
-         overlapping the hunk\" step has nothing to find, so candidate_tests comes back empty. \
-         `weave query callers(summary)` confirms the call graph itself is fine here (both \
-         `doc_comment/tests.rs:34` and `:55` resolve as callers); the gap is unindexed `const` \
-         items, not caller resolution."
+        "\nThe `const SUMMARY_CHARS` mutation used to be the one miss here: a top-level \
+         `const` item the Rust extractor didn't index as a symbol, so \
+         `weave_working_tree_impact`'s \"innermost symbol overlapping the hunk\" step had \
+         nothing to find. Fixed by indexing `const_item`/`static_item` as `SymbolKind::Constant`."
     );
 }

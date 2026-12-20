@@ -15,6 +15,11 @@ pub enum ParseError {
     Cancelled,
 }
 
+/// Extractors recurse once per AST level, and generated sources nest
+/// thousands of levels deep: a default 2 MiB thread stack aborts the whole
+/// process at about 2,000. This is address space only, committed when used.
+pub const EXTRACT_STACK_BYTES: usize = 256 * 1024 * 1024;
+
 /// One-shot parse for files with no prior state (initial bulk index).
 /// Falls back to P16.1's regex-only extractor for a curated set of
 /// languages with no tree-sitter grammar wired; returns `None` only when

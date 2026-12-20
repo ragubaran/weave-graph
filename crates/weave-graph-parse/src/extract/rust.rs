@@ -202,6 +202,19 @@ fn walk(node: Node, source: &[u8], path: &str, scope: &[String], file: &mut Pars
                     walk(body, source, path, &inner_scope, file);
                 }
             }
+            "const_item" | "static_item" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    push_symbol(
+                        child,
+                        source,
+                        path,
+                        scope,
+                        text(name, source),
+                        SymbolKind::Constant,
+                        file,
+                    );
+                }
+            }
             "function_item" => {
                 if let Some(name) = child.child_by_field_name("name") {
                     let kind = if scope.is_empty() {

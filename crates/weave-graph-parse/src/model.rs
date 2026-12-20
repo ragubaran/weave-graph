@@ -22,6 +22,7 @@ pub enum SymbolKind {
     Class,
     Interface,
     Impl,
+    Constant,
     /// P10.8: a framework route declaration (e.g. a Flask
     /// `@app.route()` decorator) — not a code symbol itself, but its own
     /// indexed node so a `ROUTES_TO` edge has a real source to attach to.
@@ -39,6 +40,7 @@ impl SymbolKind {
             SymbolKind::Class => "class",
             SymbolKind::Interface => "interface",
             SymbolKind::Impl => "impl",
+            SymbolKind::Constant => "constant",
             #[cfg(feature = "framework-routes")]
             SymbolKind::Route => "route",
         }
