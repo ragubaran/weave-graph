@@ -175,6 +175,7 @@ fn synthetic_report(impacted_count: usize) -> blast::BlastReport {
         precision: "file",
         modules: Vec::new(),
         exported_touched: Vec::new(),
+        untested_touched: Vec::new(),
         candidate_tests: Vec::new(),
         dynamic_edges: 0,
         unresolved_refs: 0,
@@ -191,6 +192,31 @@ fn oversized_blast_finding_is_a_warning_at_the_high_fanout_threshold() {
     let finding = oversized_blast_finding(&synthetic_report(HIGH_FANOUT)).unwrap();
     assert_eq!(finding.severity, Severity::Warning);
     assert_eq!(finding.id, "oversized-blast-radius");
+}
+
+#[test]
+fn untested_change_findings_is_empty_with_no_untested_symbols() {
+    assert!(untested_change_findings(&synthetic_report(0)).is_empty());
+}
+
+#[test]
+fn untested_change_findings_groups_per_file_as_a_warning() {
+    let mut report = synthetic_report(0);
+    report.untested_touched = vec![
+        ("a".to_string(), "api.rs".to_string(), 1),
+        ("b".to_string(), "api.rs".to_string(), 2),
+        ("c".to_string(), "other.rs".to_string(), 1),
+    ];
+    let findings = untested_change_findings(&report);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    let api = findings.iter().find(|f| f.id == "untested:api.rs").unwrap();
+    assert_eq!(api.severity, Severity::Warning);
+    assert_eq!(api.items, vec!["a".to_string(), "b".to_string()]);
+    assert!(
+        api.message.contains("2 exported symbols"),
+        "{}",
+        api.message
+    );
 }
 
 #[test]

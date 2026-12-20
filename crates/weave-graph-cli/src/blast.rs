@@ -39,6 +39,11 @@ pub(crate) struct BlastReport {
     pub(crate) modules: Vec<ModuleRow>,
     /// Directly-edited exported symbols, sorted.
     pub(crate) exported_touched: Vec<(String, String, u32)>,
+    /// `exported_touched` entries with no caller the graph can identify as
+    /// a test (P19.13). Scoped to exported symbols, same as
+    /// `exported_touched`: a changed private helper has no public contract
+    /// at stake, so it stays out of this check.
+    pub(crate) untested_touched: Vec<(String, String, u32)>,
     /// Deterministic candidate tests overlapping touched/impacted nodes.
     pub(crate) candidate_tests: Vec<(String, String, u32)>,
     pub(crate) dynamic_edges: usize,
@@ -182,7 +187,7 @@ pub(crate) fn compute_against(
     // transitive `impacted` set), which are exported? A private helper's
     // internals changing doesn't move `check-contracts`' hash at all; an
     // exported signature changing does, on the consumer's next check.
-    let mut exported_touched: Vec<(String, String, u32)> = touched
+    let exported_touched_nodes: Vec<&Node> = touched
         .iter()
         .filter(|n| {
             Language::from_path(Path::new(&n.path)).is_some_and(|language| {
@@ -192,10 +197,34 @@ pub(crate) fn compute_against(
                 )
             })
         })
+        .copied()
+        .collect();
+    let mut exported_touched: Vec<(String, String, u32)> = exported_touched_nodes
+        .iter()
         .map(|n| (n.symbol.clone(), n.path.clone(), n.line_start))
         .collect();
     exported_touched.sort();
     exported_touched.dedup();
+
+    // No caller the graph can identify as a test reaches this exported,
+    // directly-edited symbol — a change there has no regression net.
+    let node_by_id: std::collections::HashMap<NodeId, &Node> =
+        nodes.iter().map(|n| (n.id, n)).collect();
+    let mut untested_touched: Vec<(String, String, u32)> = exported_touched_nodes
+        .iter()
+        .filter(|n| {
+            !edges.iter().any(|e| {
+                e.target_id == n.id
+                    && (e.kind == "CALLS_EXACT" || e.kind == "CALLS_DYNAMIC")
+                    && node_by_id
+                        .get(&e.source_id)
+                        .is_some_and(|src| is_runnable_test(src))
+            })
+        })
+        .map(|n| (n.symbol.clone(), n.path.clone(), n.line_start))
+        .collect();
+    untested_touched.sort();
+    untested_touched.dedup();
 
     let file_of: std::collections::HashMap<NodeId, String> =
         nodes.iter().map(|n| (n.id, n.path.clone())).collect();
@@ -236,6 +265,7 @@ pub(crate) fn compute_against(
         precision,
         modules: folded_modules,
         exported_touched,
+        untested_touched,
         candidate_tests,
         dynamic_edges,
         unresolved_refs,
@@ -460,6 +490,9 @@ pub(crate) fn report_to_json(report: &BlastReport) -> serde_json::Value {
                 "line_start": l,
                 "kind": if is_support_path(p) { "support" } else { "api" },
             }))
+            .collect::<Vec<_>>(),
+        "untested_touched": report.untested_touched.iter()
+            .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))
             .collect::<Vec<_>>(),
         "candidate_tests": report.candidate_tests.iter()
             .map(|(s, p, l)| serde_json::json!({"symbol": s, "path": p, "line_start": l}))

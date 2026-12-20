@@ -12,6 +12,7 @@ fn report(impacted: usize, modules: Vec<ModuleRow>) -> BlastReport {
         precision: "hunk",
         modules,
         exported_touched: Vec::new(),
+        untested_touched: Vec::new(),
         candidate_tests: Vec::new(),
         dynamic_edges: 0,
         unresolved_refs: 0,

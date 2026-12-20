@@ -6,6 +6,7 @@
 //! multi-lane workflows without any vendor-specific on-disk format
 //! dependency — both take plain git refs.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[cfg(feature = "policy-lint")]
@@ -125,12 +126,13 @@ impl Finding {
     /// Where a finding sits in a report: the rule that raised it. Blockers
     /// still come first; within a severity, this decides the order.
     fn rule_rank(&self) -> u8 {
-        const RULES: [&str; 6] = [
+        const RULES: [&str; 7] = [
             "guardrail_modified",
             "contract:",
             "policy:",
             "hygiene-",
             "oversized-blast-radius",
+            "untested:",
             "phantom:",
         ];
         RULES
@@ -165,6 +167,33 @@ fn oversized_blast_finding(report: &blast::BlastReport) -> Option<Finding> {
             report.impacted.len()
         ),
     ))
+}
+
+/// Exported, directly-edited symbols with no test caller the graph can
+/// identify (P19.13) — one finding per file, same grouping `verify_findings`
+/// uses so a PR touching many untested symbols doesn't spam one finding
+/// each. `warning`, not `blocker`: this is a coverage gap to weigh, not by
+/// itself proof the change is wrong.
+fn untested_change_findings(report: &blast::BlastReport) -> Vec<Finding> {
+    let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (symbol, path, _) in &report.untested_touched {
+        by_file.entry(path.as_str()).or_default().push(symbol);
+    }
+    by_file
+        .into_iter()
+        .map(|(file, symbols)| {
+            let mut finding = Finding::new(
+                format!("untested:{file}"),
+                Severity::Warning,
+                format!(
+                    "{file}: {} changed with no test caller found in the graph",
+                    blast::plural(symbols.len(), "exported symbol")
+                ),
+            );
+            finding.items = symbols.into_iter().map(str::to_string).collect();
+            finding
+        })
+        .collect()
 }
 
 /// An agent blocked by a rule has a one-line escape hatch — edit the file
@@ -685,6 +714,7 @@ fn cmd_pr_review_inner(
 
     let mut findings = Vec::new();
     findings.extend(oversized_blast_finding(&report));
+    findings.extend(untested_change_findings(&report));
     findings.extend(guardrail_modified_finding(&report.changed_files));
     #[cfg(feature = "federation")]
     {

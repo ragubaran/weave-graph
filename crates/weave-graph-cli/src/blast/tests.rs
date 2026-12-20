@@ -804,6 +804,57 @@ fn blast_candidate_tests_respect_rbac_visibility() {
     assert_eq!(candidates[0].0, "test_visible");
 }
 
+/// P19.13: a directly-edited exported symbol with a real test caller
+/// (found through the graph, not by naming convention alone) is never
+/// flagged; a sibling with the same visibility and no caller at all is.
+#[test]
+fn untested_touched_flags_an_exported_symbol_with_no_test_caller() {
+    let dir = init_repo();
+    fs::write(
+        dir.path().join("api.rs"),
+        "pub fn do_thing() {}\npub fn untested_thing() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("caller.rs"),
+        "fn test_do_thing() { do_thing(); }\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "base");
+    git(dir.path(), &["checkout", "-q", "-b", "pr"]);
+    fs::write(
+        dir.path().join("api.rs"),
+        "pub fn do_thing() { /* pr */ }\npub fn untested_thing() { /* pr */ }\n",
+    )
+    .unwrap();
+    commit_all(dir.path(), "pr change");
+
+    let root = dir.path();
+    let weave_dir = root.join(".weave");
+    fs::create_dir_all(&weave_dir).unwrap();
+    let active_db = weave_dir.join("graph.db");
+    let files = ["api.rs", "caller.rs"]
+        .iter()
+        .map(|f| root.join(f))
+        .collect::<Vec<_>>();
+    crate::index::full_reindex(root, &weave_dir, &active_db, &files).unwrap();
+
+    let report = compute(root, "main", "1", "callers").unwrap();
+    let flagged: Vec<&str> = report
+        .untested_touched
+        .iter()
+        .map(|(s, _, _)| s.as_str())
+        .collect();
+    assert!(
+        !flagged.contains(&"do_thing"),
+        "do_thing has a real test caller, must not be flagged: {flagged:?}"
+    );
+    assert!(
+        flagged.contains(&"untested_thing"),
+        "untested_thing has no caller at all, must be flagged: {flagged:?}"
+    );
+}
+
 // ─── hunk-level precision ────────────────────────────────────────────────────
 
 fn node(id: NodeId, symbol: &str, lines: (u32, u32)) -> Node {
@@ -999,6 +1050,7 @@ fn markdown_caps_changed_files_and_names_each_modules_top_files() {
         precision: "file",
         modules: vec![("core".to_string(), 30, SYMBOL_BUDGET + 1, files.clone())],
         exported_touched: Vec::new(),
+        untested_touched: Vec::new(),
         candidate_tests: Vec::new(),
         dynamic_edges: 0,
         unresolved_refs: 0,
