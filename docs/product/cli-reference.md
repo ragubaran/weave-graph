@@ -9,7 +9,7 @@ Rebuild with `--features <feature>`, or install the prebuilt `weave` / `weave-cu
 
 ---
 
-## Tier 1: Base Tier (Deterministic Core — No Features Required)
+## Always Available (Standard and Custom — No Features Required)
 
 These commands execute deterministically with zero network calls and zero LLMs.
 The <15 MB target applies only to an explicitly built
@@ -139,31 +139,6 @@ weave blast --base <ref> [--format md|json] [--out <file>] [--depth <n>] [--dire
 - **Precision**: when `.weave/last_indexed_sha` equals the resolved `head` commit, only symbols overlapping a changed diff hunk count as touched. Of nested symbols, only the innermost counts: editing a method doesn't touch its whole class. Otherwise, and for any changed file with uncommitted edits or no parseable hunks, every symbol in the file counts. The footer and the JSON `precision` field (`"hunk"` or `"file"`) say which mode applied. The markdown lists at most 20 changed files and 20 members per folded module; JSON keeps every entry.
 - `--skip`: Waives the blast-radius computation entirely (`impl.md` M3.10) — requires `--reason <text>`; emits a warning banner + a Waiver Notice in the output and exits `0`. `WEAVE_SKIP_BLAST=1` does the same via CI env var (no `--reason` required — the env var itself is the audit trail). With `--features rbac` and a bound `--as <subject>`, the identity must hold the `"allow-drift"` role or the waiver is refused. **Omitting `--as` entirely** is only unrestricted when this repo's `[rbac.users]` config grants `"allow-drift"` to nobody; if it grants that role to anyone, an identity-less waiver is refused outright (`Use --as <subject> to authenticate`) — see `weave check-contracts` below for the same rule.
 
-### `weave pr-review` (feature: `pr-review`, Custom tier only)
-
-Risk-scored, consolidated PR review artifact (`impl.md` §13 Phase 11 — all eleven milestones done): reuses `weave blast`'s own diff/traversal for a deterministic risk header, then aggregates `check-contracts`-style contract drift, `policy lint` violations, and `weave verify`'s phantom-symbol check into one severity-ranked findings list.
-
-```bash
-weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>] [--direction callers|callees|both] [--fail-on blocker|warning|info|never] [--waive <finding-id>]... [--reason <text>] [--stack-base <ref>|auto] [--lane <ref>]... [--check-remote] [--history [<n>]] [--path <dir>]
-```
-
-- `--base <ref>`, `--format` (now including `html`), `--out`, `--depth`, `--direction`: identical to `weave blast` above (same underlying `blast::compute`). `--base` is required unless `--history` is passed.
-- `--format html`: renders the exact same content as `--format md` into one self-contained static HTML file — no server, no browser auto-launch, no network call.
-- `--check-remote`: opt-in only (no network call without this flag) — runs a single scoped `git fetch origin <base>` (only `<base>`'s new commits arrive, nothing of this branch's own diff crosses the wire) and flags the report if the local `--base` is behind (`"stale_base": true` + `"stale_base_commits_behind": N` in JSON; a markdown/HTML banner).
-- `--history [<n>]` (default 20 when passed with no value): lists past `weave pr-review` runs read-only, newest first, from `.weave/graph.db`, instead of scoring a new one — skips `--base` and all diff/git work entirely.
-- `--fail-on <blocker|warning|info|never>` _(default: `blocker`)_: minimum finding severity that exits non-zero. `never` never fails the command regardless of findings.
-- `--waive <finding-id>` (repeatable) + `--reason <text>` (mandatory once `--waive` is passed): marks a finding waived by its exact printed id (e.g. `policy:disallow:src/ui->src/db`, `oversized-blast-radius`, `contract:<provider-label>`) — reuses the same waiver mechanism as `weave blast --skip`/`check-contracts --allow-drift`/`policy lint --waive`. Waiving a `blocker`-severity finding requires the `"allow-drift"` RBAC role when `--features rbac` is compiled in and `[rbac.users]` grants that role to anyone (see `--as <subject>` under `weave blast` above); waiving `warning`/`info` findings never requires RBAC.
-- `--stack-base <ref>` (or `--stack-base auto`): scores *this branch's own diff* against a stacked-branch parent ref instead of `--base` — so a branch partway through a stack isn't blamed for its earlier siblings' changes too. `--base` is still used for an additional "Stack context" section (markdown) / `stack_base` + `cumulative` fields (JSON) showing the cumulative diff to the true merge target. `auto` picks the nearest ancestor local branch (`git merge-base`-based; no reliance on any particular git client's internal branch representation), erroring clearly if none qualifies. Omit entirely for unchanged, pre-existing behavior.
-- `--lane <ref>` (repeatable): scores one or more additional refs against the same `--base`, independently of the main report and of each other (parallel change-sets off one trunk, not a dependency chain) — renders as a `### Lanes` section (markdown) or a `"lanes"` array (JSON), each entry carrying its own risk level.
-- Findings, one per line, each tagged `[blocker]`/`[warning]`/`[info]`:
-  - `oversized-blast-radius` _(warning)_ — blast radius ≥50 symbols, unconditional.
-  - `contract:<provider-label>` _(blocker, needs `federation`)_ — this repo's public contract diverged from a linked partner's recorded expectation; a safe no-op with no `[federation] linked_repos` configured.
-  - `policy:<rule-id>` _(blocker, needs `policy-lint`)_ — a `.weave/policy.yaml` boundary violation; a safe no-op with no policy file.
-  - `phantom:<file>:<message>` _(warning, needs `federation`)_ — an unresolved reference in a changed file, reusing `weave verify`'s own check.
-- Output: one markdown/JSON artifact — a `**Blast radius: Low|Medium|High|Critical** (...)` header, a `### Findings` list (markdown) or `"risk"` string + `"findings"` array of `{id, severity, annotation_level, message, waived}` (JSON, `annotation_level` being GitHub Checks API's own `failure`/`warning`/`notice`) — a stable, documented contract for wiring into an external LLM reviewer or a `gh pr comment`/Checks annotation step.
-- The markdown lists at most 50 findings (every blocker is always listed, and a final line counts the rest); `--format json` keeps all of them. The cap exists because a Rust codebase can produce hundreds of unresolved-reference warnings, which made one report 342 KB, over GitHub's 65,536-character comment limit.
-- Configuration lives in CLI flags / the CI pipeline, never `.weave/config.toml`, by design.
-
 ### `weave hooks install` / `weave hooks uninstall`
 
 Writes (or removes) a local, offline `pre-push` git hook that runs `weave blast` and `weave check-contracts --submodules` before a push ever reaches CI — no network wait, no Cargo feature required.
@@ -201,9 +176,17 @@ weave config get <key> [--path <dir>]
 
 - Examples: `weave config set storage.home ~/.weave/vault`, `weave config get federation.staleness_policy`.
 
+### `weave import-scip`
+
+Imports compiler-precise cross-file call and reference edges from an existing `.scip` protobuf index into `.weave/graph.db` using a zero-dependency wire decoder (no bundled language server required).
+
+```bash
+weave import-scip <scip-file> [--path <dir>]
+```
+
 ---
 
-## Tier 2: Team Profile (`--features team` = `docs` + `federation` + `fts` + `vector`)
+## Standard Tier (`weave`, `--features team` = `docs` + `federation` + `fts` + `vector`)
 
 Enables cross-repository composition and Markdown knowledge graphs without network calls or central servers.
 
@@ -267,14 +250,6 @@ weave verify [--file <path>] [--range <start:end>] [--submodules] [--format text
 - `--format text|json` _(default: `text`)_.
 - **`.weave/contracts.yml`** (optional; absent means every check runs at its most-verifying default) configures `submodules.*`, `ai.phantom_symbols.*`, `ai.invariants.*` (`reject_undocumented_unsafe`, `reject_library_panics`, `reject_allow_attributes`, `reject_doc_citations_in_code`, `reject_secret_patterns`), and `required_guards` (`{symbol, allowed_callers}` direct-caller allowlists using `<path>#<symbol>` monikers, parsed when `policy-lint` is compiled in).
 
-### `weave import-scip`
-
-Imports compiler-precise cross-file call and reference edges from an existing `.scip` protobuf index into `.weave/graph.db` using a zero-dependency wire decoder (no bundled language server required).
-
-```bash
-weave import-scip <scip-file> [--path <dir>]
-```
-
 ### `weave plan-migration`
 
 Generates a cross-repo migration plan for a deprecated or modified symbol.
@@ -285,9 +260,24 @@ weave plan-migration <symbol> [--path <dir>]
 
 - Identifies every file, line, and downstream consumer across all linked repositories requiring updates (`<symbol>` is a positional argument, e.g. `weave plan-migration AuthService.verify`).
 
+### `weave search` (feature: `fts` / `vector`)
+
+Performs lexical BM25 search, or optional vector similarity search when
+`--semantic` is selected. Semantic mode deterministically fuses bounded
+lexical and vector candidate ranks; learned semantic quality is not
+release-certified.
+
+```bash
+weave search "<query>" [--limit <n>] [--semantic] [--path <dir>]
+```
+
+- `--semantic` _(feature: `vector`)_: Activates the optional `sqlite-vec`
+  similarity path. The current provider is deterministic mock groundwork; do
+  not interpret results as learned BGE relevance.
+
 ---
 
-## Tier 3: Knowledge & Developer Experience Tier (`notes`, `watch`, `viz`)
+## Optional Add-Ons (`notes`, `watch`, `viz`, `slm`, `hygiene`; layer onto either tier from source)
 
 Captures developer knowledge, automates background updates, and enhances visualization.
 
@@ -324,9 +314,30 @@ weave viz [--open <bool>] [--port <port>] [--path <dir>]
 
 - Operates in static `file://` mode or local HTTP server mode (`[viz] report_type = "server"`).
 
+### `weave ask`, `weave slm`, `weave journal` (feature: `slm`)
+
+Terminal natural-language query routing and local SLM management.
+
+```bash
+weave ask "<natural language question>" [--dry-run] [--json] [--path <dir>]
+weave slm pull <model> --sha256 <digest>
+weave slm list
+weave slm doctor
+weave slm review-rules [--confirm <idx>] [--reject <idx>] [--path <dir>]
+weave journal [--since <ref>] [--path <dir>]
+```
+
+### `weave hygiene` (feature: `hygiene`)
+
+Evaluates Tree-sitter AST code-hygiene metrics and 40-dimensional SimHash duplicate-block detection, attributing findings (`squiggles`) to indexed symbols.
+
+```bash
+weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [--format text|json] [--path <dir>]
+```
+
 ---
 
-## Tier 4: Custom / Self-Hosted Tier (`--features custom`)
+## Custom Tier (`weave-custom`, `--features custom`)
 
 Enterprise capabilities for centralized deployment, security boundaries, telemetry, and CI acceleration.
 
@@ -392,69 +403,47 @@ weave sync push [--signature <sig> | --provenance-key-file <path> [--provenance-
 - `pull`: Hydrates the exact graph snapshot for a commit via atomic file swap, bypassing cold source parsing in CI runners.
 - `push`: Publishes a canonical graph snapshot from trunk branches upon merge. `--signature <hex>` carries a precomputed signature. With `hub-provenance`, `--provenance-key-file <path>` instead reads a secret and computes a signature locally; the two flags are mutually exclusive. `--provenance-provider` selects the scheme: `hmac` (default, key >= 32 bytes, HMAC-SHA-256) or `ed25519` (key exactly 32 bytes, EdDSA). A registry started with its own matching `--provenance-key-file`/`--provenance-provider` verifies the signature before commit — both sides must use the same provider. An unconfigured registry accepts unsigned snapshots.
 
-### `weave search` (feature: `fts` / `vector`)
+### `weave pr-review` (feature: `pr-review`, Custom tier)
 
-Performs lexical BM25 search, or optional vector similarity search when
-`--semantic` is selected. Semantic mode deterministically fuses bounded
-lexical and vector candidate ranks; learned semantic quality is not
-release-certified.
+Risk-scored, consolidated PR review artifact (`impl.md` §13 Phase 11 — all eleven milestones done): reuses `weave blast`'s own diff/traversal for a deterministic risk header, then aggregates `check-contracts`-style contract drift, `policy lint` violations, and `weave verify`'s phantom-symbol check into one severity-ranked findings list.
 
 ```bash
-weave search "<query>" [--limit <n>] [--semantic] [--path <dir>]
+weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>] [--direction callers|callees|both] [--fail-on blocker|warning|info|never] [--waive <finding-id>]... [--reason <text>] [--stack-base <ref>|auto] [--lane <ref>]... [--check-remote] [--history [<n>]] [--path <dir>]
 ```
 
-- `--semantic` _(feature: `vector`)_: Activates the optional `sqlite-vec`
-  similarity path. The current provider is deterministic mock groundwork; do
-  not interpret results as learned BGE relevance.
-
-### `weave ask`, `weave slm`, `weave journal` (feature: `slm`)
-
-Terminal natural-language query routing and local SLM management.
-
-```bash
-weave ask "<natural language question>" [--dry-run] [--json] [--path <dir>]
-weave slm pull <model> --sha256 <digest>
-weave slm list
-weave slm doctor
-weave slm review-rules [--confirm <idx>] [--reject <idx>] [--path <dir>]
-weave journal [--since <ref>] [--path <dir>]
-```
-
-### `weave hygiene` (feature: `hygiene`)
-
-Evaluates Tree-sitter AST code-hygiene metrics and 40-dimensional SimHash duplicate-block detection, attributing findings (`squiggles`) to indexed symbols.
-
-```bash
-weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [--format text|json] [--path <dir>]
-```
-
-### `weave pr-review` (feature: `pr-review`, default in `weave-custom`)
-
-Generates a consolidated, deterministic risk-scored PR review artifact aggregating blast radius, contract drift, `.weave/policy.yaml` boundary violations, guardrail-file tampering checks, phantom-symbol verification, and optional `--hygiene` findings.
-
-```bash
-weave pr-review --base <git-ref> [--head <git-ref>] [--stack-base <ref|auto>] [--lane <glob>] \
-  [--fail-on blocker|warning|info|none] [--waive <id> --reason <text>] \
-  [--check-remote] [--hygiene] [--format markdown|json|html] [--path <dir>]
-weave pr-review --history [<limit>] [--path <dir>]
-```
+- `--base <ref>`, `--format` (now including `html`), `--out`, `--depth`, `--direction`: identical to `weave blast` above (same underlying `blast::compute`). `--base` is required unless `--history` is passed.
+- `--format html`: renders the exact same content as `--format md` into one self-contained static HTML file — no server, no browser auto-launch, no network call.
+- `--check-remote`: opt-in only (no network call without this flag) — runs a single scoped `git fetch origin <base>` (only `<base>`'s new commits arrive, nothing of this branch's own diff crosses the wire) and flags the report if the local `--base` is behind (`"stale_base": true` + `"stale_base_commits_behind": N` in JSON; a markdown/HTML banner).
+- `--history [<n>]` (default 20 when passed with no value): lists past `weave pr-review` runs read-only, newest first, from `.weave/graph.db`, instead of scoring a new one — skips `--base` and all diff/git work entirely.
+- `--fail-on <blocker|warning|info|never>` _(default: `blocker`)_: minimum finding severity that exits non-zero. `never` never fails the command regardless of findings.
+- `--waive <finding-id>` (repeatable) + `--reason <text>` (mandatory once `--waive` is passed): marks a finding waived by its exact printed id (e.g. `policy:disallow:src/ui->src/db`, `oversized-blast-radius`, `contract:<provider-label>`) — reuses the same waiver mechanism as `weave blast --skip`/`check-contracts --allow-drift`/`policy lint --waive`. Waiving a `blocker`-severity finding requires the `"allow-drift"` RBAC role when `--features rbac` is compiled in and `[rbac.users]` grants that role to anyone (see `--as <subject>` under `weave blast` above); waiving `warning`/`info` findings never requires RBAC.
+- `--stack-base <ref>` (or `--stack-base auto`): scores *this branch's own diff* against a stacked-branch parent ref instead of `--base` — so a branch partway through a stack isn't blamed for its earlier siblings' changes too. `--base` is still used for an additional "Stack context" section (markdown) / `stack_base` + `cumulative` fields (JSON) showing the cumulative diff to the true merge target. `auto` picks the nearest ancestor local branch (`git merge-base`-based; no reliance on any particular git client's internal branch representation), erroring clearly if none qualifies. Omit entirely for unchanged, pre-existing behavior.
+- `--lane <ref>` (repeatable): scores one or more additional refs against the same `--base`, independently of the main report and of each other (parallel change-sets off one trunk, not a dependency chain) — renders as a `### Lanes` section (markdown) or a `"lanes"` array (JSON), each entry carrying its own risk level.
+- Findings, one per line, each tagged `[blocker]`/`[warning]`/`[info]`:
+  - `oversized-blast-radius` _(warning)_ — blast radius ≥50 symbols, unconditional.
+  - `contract:<provider-label>` _(blocker, needs `federation`)_ — this repo's public contract diverged from a linked partner's recorded expectation; a safe no-op with no `[federation] linked_repos` configured.
+  - `policy:<rule-id>` _(blocker, needs `policy-lint`)_ — a `.weave/policy.yaml` boundary violation; a safe no-op with no policy file.
+  - `phantom:<file>:<message>` _(warning, needs `federation`)_ — an unresolved reference in a changed file, reusing `weave verify`'s own check.
+- Output: one markdown/JSON artifact — a `**Blast radius: Low|Medium|High|Critical** (...)` header, a `### Findings` list (markdown) or `"risk"` string + `"findings"` array of `{id, severity, annotation_level, message, waived}` (JSON, `annotation_level` being GitHub Checks API's own `failure`/`warning`/`notice`) — a stable, documented contract for wiring into an external LLM reviewer or a `gh pr comment`/Checks annotation step.
+- The markdown lists at most 50 findings (every blocker is always listed, and a final line counts the rest); `--format json` keeps all of them. The cap exists because a Rust codebase can produce hundreds of unresolved-reference warnings, which made one report 342 KB, over GitHub's 65,536-character comment limit.
+- Configuration lives in CLI flags / the CI pipeline, never `.weave/config.toml`, by design.
 
 ---
 
-## Configuration Reference by Tier
+## Configuration Reference by Tier and Feature
 
 | Tier                    | Config Section       | Key Settings                                                                                                                                                                  |
 | :---------------------- | :------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Base Core**           | `mode`               | `mode = "single"` or `"multiple"`                                                                                                                                             |
+| **Always available**    | `mode`               | `mode = "single"` or `"multiple"`                                                                                                                                             |
 |                         | `[storage]`          | `home = "/path/to/vault"` (also settable via `WEAVE_HOME`)                                                                                                                    |
-| **Team**                | `[federation]`       | `linked_repos = ["../repo-b"]`, `staleness_policy = "strict"` (`warn`/`strict`/`ignore`)                                                                                      |
-| **Knowledge**           | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
+| **Standard** (`team`)   | `[federation]`       | `linked_repos = ["../repo-b"]`, `staleness_policy = "strict"` (`warn`/`strict`/`ignore`)                                                                                      |
+|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes)                                                                                        |
+| **Optional add-ons**    | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
 |                         | `[report]` / `[viz]` | `format = "all"`, `auto_open = false`, `report_type = "static"`                                                                                                               |
-| **Custom / Enterprise** | `[rbac.users]`       | `<subject> = ["internal"]` bypasses masking; `["allow-drift"]` grants waiver permission; any other role name is an unprivileged label (see §6 in the Configuration Reference) |
+|                         | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |
+| **Custom**              | `[rbac.users]`       | `<subject> = ["internal"]` bypasses masking; `["allow-drift"]` grants waiver permission; any other role name is an unprivileged label (see §6 in the Configuration Reference) |
 |                         | `[rbac]`             | `require_identity = true` — refuses to start `weave serve --mcp` without `--as` (same as `--require-as`)                                                                      |
 |                         | `[rbac.scim]`        | `token = "<secret>"` — requires a matching `Authorization: Bearer` header on every `weave rbac serve-scim` request                                                            |
 |                         | `[hub]`              | `url = "http://weave-hub:8080"`, `snapshot_retention = 20`, `token = "<secret>"` (only if the registry was started with `--auth-token`)                                       |
-|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes)                                                                                        |
-|                         | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |
 
 `[index]` bailout thresholds are compiled-in defaults, not a config section — see the full Configuration Reference for what's actually read from `.weave/config.toml`.

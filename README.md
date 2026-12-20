@@ -1,6 +1,6 @@
 # weave-graph
 
-**Give Claude Code, Cursor, and Codex instant call-graph and blast-radius awareness — 100% offline, <80 MB RAM, single ~13.5 MB Rust binary.**
+**Give Claude Code, Cursor, and Codex instant call-graph and blast-radius awareness — 100% offline, <80 MB RAM, a single Rust binary (13.45 MiB with 8 languages, 44.51 MiB with every grammar, as published).**
 
 [![Release v1.0.1](https://img.shields.io/github/v/release/ragubaran/weave-graph)](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)
 [![CI Pipeline](https://github.com/ragubaran/weave-graph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ragubaran/weave-graph/actions/workflows/ci.yml)
@@ -21,7 +21,7 @@ Measured on release binaries (`6 vCPUs`, `11 GiB RAM`) — full breakdown in [do
 | **`torvalds/linux`** (`1.9 GiB`) | `weave-core` | `65,922` files / `1.36M` symbols / `4.42M` edges | `5m01.33s` | `307.8 MiB` | `972.7 MiB` |
 | **`torvalds/linux`** (`1.9 GiB`) | `weave-custom` | `65,931` files / `1.36M` symbols / `4.42M` edges | `8m46.20s` | `1,261.4 MiB` | `1.31 GiB` |
 
-- **Binary size**: `12.84 MiB` (`core`), **`13.45 MiB`** (`weave`), **`13.89 MiB`** (`weave-custom`).
+- **Binary size**: `12.84 MiB` (`weave-core`, `--no-default-features`). As published, `weave` is **`44.51 MiB`** and `weave-custom` **`44.95 MiB`** (both include `lang-extended`); built with `--no-default-features` they are `13.45 MiB` and `13.89 MiB`.
 - **Callers query accuracy & speed**: `100.0%` recall (`8/8` TP) across Rust, TypeScript, and Python at **`7.46–9.06 ms`** per CLI query and **`1.64–2.83 ms/call`** over batched MCP.
 
 ---
@@ -82,10 +82,10 @@ weave blast --base main     # deterministic PR blast-radius report
 
 ## Two Release Tiers: `weave` vs. `weave-custom`
 
-| Tier | Release Binary | Size (Linux x86_64) | Best For |
+| Tier | Release Binary | Size (Linux x86_64, as published) | Best For |
 | :--- | :--- | ---: | :--- |
-| **Standard (`team`)** | `weave` | `13.45 MiB` | Individual developers & teams: AST indexing, CSR graph, `docs` wikilinks, `federation` multi-repo contracts, BM25 (`fts`), `vector`, `weave blast`, local MCP |
-| **Self-Hosted (`custom`)** | `weave-custom` | `13.89 MiB` | Air-gapped & regulated teams: everything in `team` + query-layer **RBAC** (`--as` + SCIM 2.0), **`policy-lint`** architectural rules, **`pr-review`** deterministic risk scoring, **`hub`** snapshot sync with cryptographic provenance, and **`otel`** trace overlays |
+| **Standard (`team`)** | `weave` | `44.51 MiB` | Individual developers & teams: AST indexing, CSR graph, `docs` wikilinks, `federation` multi-repo contracts, BM25 (`fts`), `vector`, `weave blast`, local MCP |
+| **Custom (`custom`)** | `weave-custom` | `44.95 MiB` | Air-gapped & regulated teams: everything in `team` + query-layer **RBAC** (`--as` + SCIM 2.0), **`policy-lint`** architectural rules, **`pr-review`** deterministic risk scoring, **`hub`** snapshot sync with cryptographic provenance, and **`otel`** trace overlays |
 
 Both tiers support `weave init --mode single` (monorepo / single service) and `weave init --mode multiple` (federated local repos).
 

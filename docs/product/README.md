@@ -6,7 +6,7 @@ User-facing documentation for `weave` (`v1.0.1`).
 - **[Verify `v1.0.1` Release Archives](install-1.0.1-testing.md)** — download, verify `SHA256SUMS.txt` checksums, and smoke-test prebuilt `v1.0.1` release binaries across macOS, Linux, and Windows.
 - **[CLI Reference](cli-reference.md)** — every command and flag across Standard (`weave`), Self-Hosted (`weave-custom`), and optional feature builds.
 - **[Configuration Reference](configuration.md)** — `.weave/config.toml` and `.weave/contracts.yml` settings across all tiers.
-- **[Features](features.md)** — Cargo feature bundles (`core`, `team`, `custom`) and standalone optional capabilities (`hygiene`, `notes`, `watch`, `viz`, `slm`, `python`).
+- **[Features](features.md)** — the two release tiers (Standard = `team`, Custom = `custom`) and the optional add-ons that layer onto either (`hygiene`, `notes`, `watch`, `viz`, `slm`, `http-compression`, `framework-routes`), plus the separate `python` wheel.
 - **[Self-Hosted & Custom Tier](self-hosted.md)** — enterprise deployment (`weave-custom`), query-layer RBAC, SCIM 2.0 provisioning, architectural policy linting, risk-scored PR review, telemetry overlays, and snapshot sync.
 - **[MCP Integration](mcp-integration.md)** — connecting `weave serve --mcp` to Claude Code, Cursor, Codex, or any MCP client.
 - **[CI/CD Pipelines](pipeline.md)** — GitHub Actions workflows, cache hydration, blast-radius gates, and `weave pr-review`.

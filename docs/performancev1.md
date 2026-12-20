@@ -3,17 +3,19 @@
 > **Test Environment**: Remote Linux x86_64 VM (`vmi3759337`), 6 vCPUs, 11 GiB RAM (`11,960 MiB`), 8 GiB swap, Rust `1.100.0`, `perf` `6.8.12`.  
 > **Revision**: Measured on `b971593` (after closing the 5-item §7 optimization roadmap: single-pass `edges.spill`, capped `AMBIGUOUS_HEURISTIC` fan-out, lazy CSR loading in `serve --mcp`, `vector.allow_mock` gate on `vec_chunks`, and contentless-delete FTS5 `content=''`, `contentless_delete=1`), compared directly against the pre-optimization baseline.
 
+> **Naming**: `weave-core`, `weave-team` and `weave-custom` below are `--no-default-features` (8-language) builds of the minimal, `team` and `custom` feature sets. Only `team` and `custom` correspond to a release tier (`weave`, `weave-custom`); `weave-core` is a size and memory profile, not a tier.
+
 ---
 
 ## 1. Executive Summary (Post-Optimization `b971593`)
 
-1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) tiers remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2.
+1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) builds remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2.
 2. **`kubernetes/kubernetes` (`383 MiB` / `32,124` files) — 21× Faster & 33× Smaller DB**:
-   - **Standalone (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
+   - **Core build (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
    - **Custom (`weave-custom`)**: Indexed `18,926` files (`211,159` symbols) in **`2m00.56s` (`120.51 s`)**, **`267.0 MiB`** peak RSS, and **`399.2 MiB`** `.weave/graph.db`.
    - **MCP**: Went from `> 25 s` timeout to **`3.96 s`** (`core`, `111.6 MiB` RSS) and **`3.77 s`** (`custom`, `112.8 MiB` RSS).
 3. **`torvalds/linux` (`1.9 GiB` / `97,313` files) — Sub-1 GiB Core DB & 2.27× Smaller Custom DB**:
-   - **Standalone (`weave-core`)**: Indexed `65,922` files (`1,363,307` symbols, `4,420,838` edges) in **`5m01.33s` (`301.27 s`)** (`-40.8%`), **`307.8 MiB`** peak RSS (`-42.4%`), and **`972.7 MiB`** (`< 1 GiB`) `.weave/graph.db`.
+   - **Core build (`weave-core`)**: Indexed `65,922` files (`1,363,307` symbols, `4,420,838` edges) in **`5m01.33s` (`301.27 s`)** (`-40.8%`), **`307.8 MiB`** peak RSS (`-42.4%`), and **`972.7 MiB`** (`< 1 GiB`) `.weave/graph.db`.
    - **Custom (`weave-custom`)**: Indexed `65,931` files (`1,363,307` symbols, `4,422,142` edges) in **`8m46.20s` (`526.03 s`)** (`-24.2%`), **`1,261.4 MiB`** peak RSS, and **`1.31 GiB`** `.weave/graph.db` (**`2.27×` smaller** than `2.98 GiB`, eliminating `890 MiB` `symbol_fts_content` and `586 MiB` `vec_chunks`).
 4. **Sub-10 ms Local Accuracy & MCP Speed**: On a multi-language (Rust, TypeScript, Python) ground-truth corpus, `weave query callers(...)` achieved **100.0% recall (8/8 TP, 0 FN)** in **`7.46–9.06 ms`** per CLI call, and batched MCP calls averaged **`1.64–2.83 ms/call`**.
 
@@ -23,9 +25,9 @@
 
 Built with `cargo build --release -p weave-graph-cli --no-default-features ...` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`):
 
-| Tier | Cargo Features | Binary Size (Bytes) | Binary Size (MiB) | Delta vs `core` |
+| Build | Cargo Features | Binary Size (Bytes) | Binary Size (MiB) | Delta vs `core` |
 | :--- | :--- | ---: | ---: | ---: |
-| **Standalone (`core`)** | `--no-default-features` | `13,465,904` | `12.84 MiB` | Baseline |
+| **Core build (`core`)** | `--no-default-features` | `13,465,904` | `12.84 MiB` | Baseline |
 | **Standard (`team`)** | `--no-default-features --features team` | `14,104,104` | `13.45 MiB` | `+623.24 KiB` |
 | **Custom (`custom`)** | `--no-default-features --features custom` | `14,566,984` | `13.89 MiB` | `+1.05 MiB` |
 | **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` | `13.92 MiB` | `+1.08 MiB` (`+28.19 KiB` over `custom`) |
@@ -127,7 +129,7 @@ Evaluated on a pinned multi-language ground-truth corpus (Rust: `auth.rs`, `bill
 
 | Tier | Matched / Expected (7 queries) | Recall | Avg CLI Latency (`ms/query`) |
 | :--- | ---: | ---: | ---: |
-| `weave-core` (Standalone) | `8 / 8` (`0` FN) | `100.0%` | `7.46 ms` |
+| `weave-core` (core build) | `8 / 8` (`0` FN) | `100.0%` | `7.46 ms` |
 | `weave-team` (Standard) | `8 / 8` (`0` FN) | `100.0%` | `8.78 ms` |
 | `weave-custom` (Custom) | `8 / 8` (`0` FN) | `100.0%` | `9.06 ms` |
 
@@ -608,10 +610,118 @@ cargo test -p weave-graph-cli --test answer_sufficiency -- --nocapture
 
 P18.13 indexes only `weave-graph-core`'s own source against `rust-analyzer scip` ground truth — a single-crate target, so this improvement is attributable to P19.2 (that crate's own tests and code use `format!`/`assert_eq!` throughout), not P19.1. P18.16 is unchanged, as expected: its fixture corpus (`weave-graph-parse/tests/fixtures/`) is one small file per language with no macro-heavy or cross-crate scenarios for P19.1/P19.2 to affect.
 
-### 12.6 Not Re-Run
+### 12.6 Not Re-Run (superseded)
 
-**P18.18** (hunk-vs-file blast shrink over repository history) was not re-run: none of P19.1–P19.7 touch blast's hunk-selection or size logic, and re-running it needs a fresh full git clone with the latest commits (the available one, `/root/ci-try`, predates this session's work). Left for a future measurement, not claimed either way.
+P18.18 was first left unmeasured here (no fresh full clone was available). It was re-run afterwards; see §12.9.
 
 ### 12.7 Limitations
 
-Single runs, one VM shared with other load, not re-measured for variance. P18.14/P18.15's own n (6 and 9) are unchanged and still small. GRAPH-04 was found by investigating a result, not by a planned check, so there may be other unindexed item kinds (`static`, type aliases) with the same gap, not yet looked for.
+Single runs, one VM shared with other load, not re-measured for variance. P18.14/P18.15's own n (6 and 9) are unchanged and still small. GRAPH-04 was found by investigating a result, not by a planned check, and the gap was wider than the one item it named: see §12.8 for what was fixed and what was found open.
+
+### 12.8 GRAPH-04 — Rust `const`/`static` Indexed, P18.15 Re-Run (2026-12-20)
+
+`const_item` and `static_item` now index as `SymbolKind::Constant` (`"constant"`) in `extract/rust.rs`, at module scope and inside `impl` blocks. Same command as §12.4, same five mutations:
+
+| File (mutation) | Real failing | Predicted / matched, after GRAPH-04 |
+| :--- | ---: | :--- |
+| `changes.rs` (test-path matcher) | 1 | 1 / 1 |
+| `doc_comment.rs` (sentence stops) | 1 | 5 / 1 |
+| `doc_comment.rs` (summary cap, a `const`) | 2 | 5 / 2 |
+| `csr.rs` (hop count) | 3 | 6 / 3 |
+| `doc_comment.rs` (comment-run stop) | 2 | 7 / 2 |
+
+**Overall recall: 3/9 (0.33) → 7/9 (0.78) → 9/9 (1.00).** The summary-cap row, 0/0 in §12.4, now predicts 5 candidates and matches both real failures. This is recall only: the candidate lists are 5 to 7 long for 1 to 3 real failures, so precision is not high and was not measured here. n is still 9, from five hand-picked mutations in one crate.
+
+**Still open, found while checking for the same gap (GRAPH-05).** A probe file indexed with the release binary returned only `struct` and `function` nodes for a file that also declared an `enum`, a `trait`, a `type` alias, a `union` and a `macro_rules!`. The extractor's `walk` has match arms for modules, structs, impls, functions, `use` and now consts/statics, and nothing else, so a hunk that touches only one of those other items has no symbol to match, the same way the `const` did. Not fixed: indexing them changes node counts, exported-contract hashes and the footprint figures above, so it needs its own measurement.
+
+### 12.9 P18.18 — Hunk-vs-File Shrink, Re-Run (2026-12-20)
+
+Run on a fresh full clone of `feature/tokenOpt` at `5f818f9`, so the history includes Phase 19. The binary was built from that same commit, before the GRAPH-04 change.
+
+```bash
+cargo build --release -p weave-graph-cli --features team --bin weave
+WEAVE_BIN=target/release/weave scripts/eval_blast_history.sh . 15
+```
+
+| Commit | Hunk impacted | File impacted | Shrink |
+| :--- | ---: | ---: | ---: |
+| `5f818f924` | 6 | 959 | 99% |
+| `41f24d497` | 259 | 2,323 | 89% |
+| `eddeae335` | 126 | 126 | 0% |
+| `49ccacd12` | 7 | 798 | 99% |
+| `5abd85131` | 32 | 148 | 78% |
+| `fb88ff8f6` | 64 | 91 | 30% |
+| `08fdfed55` | 1,094 | 1,578 | 31% |
+| `1945b9292` | 47 | 488 | 90% |
+| `c2a2ad568` | 97 | 472 | 79% |
+| `5543e8a4d` | 120 | 1,074 | 89% |
+| `38dbdcc49` | 125 | 1,168 | 89% |
+| `eb94f1447` | 2 | 6 | 67% |
+| `46585f3fc` | 316 | 610 | 48% |
+| `dc06e87b8` | 1,301 | 2,665 | 51% |
+| `19cc9ed4f` | 376 | 2,006 | 81% |
+
+Overall: 3,972 hunk-precision against 14,512 file-level impacted symbols, **73% smaller**. Hunk ≤ file held on 15/15 commits and all 15 reached hunk precision (the first run: 14/15 and 65%). The 15 commits are the newest 15 non-merge commits touching `crates/`, so the window moved when this branch gained commits; the change from 65% to 73% is not evidence that any code improved. One commit (`eddeae335`) shows no shrink (126 either way); why was not investigated.
+
+
+### 12.10 P19.6 — Rebuild Compaction at Scale, Six Real Repositories (2026-12-20)
+
+**Method.** The release `weave` (`--features team`, so `lang-extended` is on, as published) indexed each shallow clone (`--depth 1`, default-branch head on 2026-12-18/19) twice from a fresh `weave init`: once as shipped, once with `WEAVE_COMPACT_REBUILD=1`. Only that variable differs between the two runs of a row. Before each run the source tree was read once to warm the page cache. Wall-clock and peak RSS come from `/usr/bin/time`; database size from `stat`; page counts from `PRAGMA page_count`/`freelist_count` on the finished file; stage times from `WEAVE_INDEX_TIMINGS=1`. The VM is the shared 6-vCPU host described at the top of this document; the load average before a run was 1.3–5.0 (recorded for each run). One run per cell, no repeats.
+
+`vscode`, `go`, `kubernetes` and `linux` ran on the `5f818f9` build. `rust` and `llvm` aborted on that build (§12.11), so their pair ran on a build of the working tree with the §12.11 fix; compare a row only with itself.
+
+| Repository (commit) | Files | Nodes / edges in the DB | Free pages | DB as shipped | DB compacted | Δ size | `compact_ms` | Index time as shipped |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `microsoft/vscode` (`efda38e7`) | 18,659 | 803,880 / 2,439,639 | 3.10% | 776.1 MiB | 712.6 MiB | −8.19% | 12.7 s | 298.7 s |
+| `golang/go` (`203c30e5`) | 12,722 | 160,747 / 1,397,200 | 7.64% | 258.6 MiB | 228.5 MiB | −11.64% | 4.0 s | 79.9 s |
+| `rust-lang/rust` (`1e69bab43`) | 42,151 | 460,752 / 3,560,900 | 3.29% | 628.4 MiB | 574.7 MiB | −8.55% | 9.2 s | 271.2 s |
+| `kubernetes/kubernetes` (`1218fe6f`) | 27,164 | 1,241,882 / 6,308,411 | 1.70% | 1,255.0 MiB | 1,170.2 MiB | −6.76% | 21.4 s | 575.1 s |
+| `torvalds/linux` (`015013480`) | 74,235 | 2,122,050 / 4,446,230 | 12.49% | 1,819.6 MiB | 1,525.3 MiB | −16.17% | 32.6 s | 764.6 s |
+| `llvm/llvm-project` (`c06992506`) | 86,243 | 1,201,388 / 6,733,935 | 4.13% | 1,559.6 MiB | 1,415.9 MiB | −9.21% | 28.5 s | 839.3 s |
+
+Node and edge counts are identical between the two runs of every row, so compaction changed no content.
+
+| Repository | Wall-clock as shipped → compacted | Peak RSS as shipped → compacted |
+| :--- | ---: | ---: |
+| `vscode` | 298.7 s → 297.7 s | 796.9 MiB → 775.2 MiB (−2.7%) |
+| `go` | 79.9 s → 84.2 s | 296.1 MiB → 293.6 MiB (−0.9%) |
+| `rust` | 271.2 s → 278.2 s | 565.4 MiB → 613.9 MiB (+8.6%) |
+| `kubernetes` | 575.1 s → 560.0 s | 960.7 MiB → 1,030.1 MiB (+7.2%) |
+| `linux` | 764.6 s → 654.1 s | 1,807.7 MiB → 1,826.3 MiB (+1.0%) |
+| `llvm` | 839.3 s → 930.9 s | 1,155.5 MiB → 1,232.2 MiB (+6.6%) |
+
+**What this shows.**
+
+- The database shrinks 6.8–16.2%. `VACUUM` frees more than the free pages it starts with, because it also repacks partly filled ones: `linux` lost 75,326 pages from 58,190 free, `vscode` lost 16,264 from 6,166.
+- The cost of the step itself is `compact_ms`: 4.0–32.6 s, 3.4–5.1% of that repository's index time. The wall-clock differences between the paired runs (−110.5 s to +91.6 s) are larger than that cost and point both ways, so they are VM noise, not compaction; do not read them as speed-ups or slowdowns.
+- Peak RSS moved between −2.7% and +8.6% with no consistent direction, from single runs. It is not reduced by compaction, and it may rise by up to about 80 MiB on the larger repositories.
+- The six numbers fit the `performancev1.md` §11 self-index result (−21% on a 41.77 MiB index) only in direction: the saving depends on how many pages were free, which ranged from 1.7% to 12.5% here.
+- Not decided: whether `WEAVE_COMPACT_REBUILD` should be on by default. That is a product call on roughly 4% more index time for a 7–16% smaller file. One thing to fix first: `storage.compact()?` propagates, so a `VACUUM` failure (for example no temp space for its copy of a 1.8 GiB file) aborts the rebuild instead of publishing the uncompacted one.
+
+**Stage timings of the shipped build** (`WEAVE_INDEX_TIMINGS=1`, uncompacted runs), because they show where the time goes at this scale:
+
+| Repository | `nodes_ms` | `edges_ms` | `optional_ms` (docs, vector chunks, FTS text) | `total_ms` | `optional_ms` share |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `vscode` | 84,350 | 28,431 | 173,430 | 297,206 | 58% |
+| `go` | 29,453 | 18,575 | 27,191 | 79,398 | 34% |
+| `rust` | 53,835 | 42,367 | 166,249 | 269,780 | 62% |
+| `kubernetes` | 91,469 | 26,390 | 433,768 | 573,394 | 76% |
+| `linux` | 237,535 | 75,707 | 392,467 | 758,319 | 52% |
+| `llvm` | 213,604 | 213,531 | 383,925 | 835,046 | 46% |
+
+The published `weave` spends 34–76% of a full index in the optional stage. These runs are of the shipped configuration with `lang-extended` on, which indexes data files as well as code: `kubernetes` produced 1.24 M nodes here against the 211,159 symbols of §3, and took 575 s against 76 s, because the two measure different builds (§3 is the 8-language `weave-core`). Do not compare them as before/after.
+
+**Limitations.** Single runs on a shared host; six repositories, none re-run for variance; `go`, `vscode`, `kubernetes` and `linux` on one build, `rust` and `llvm` on another. No large-repository before/after exists for P19.5's FTS change (it would need a pre-change build), only these absolute stage times.
+
+### 12.11 ROBUST-01 — `weave index` Aborted on Deeply Nested Source (2026-12-20)
+
+Measuring §12.10 surfaced a crash. On the shipped build, `rust-lang/rust` and `llvm/llvm-project` both died with `thread '<unknown>' has overflowed its stack` / `fatal runtime error: stack overflow, aborting`, 29.5 s and about 80 s into the index. The `rust` trigger is `tests/ui/parser/survive-peano-lesson-queue.rs`, 8,121,886 bytes of generated code; its own header sets `RUST_MIN_STACK=33554432` because rustc needs a 32 MiB stack to compile it. The `llvm` trigger file was not identified.
+
+A synthetic file shows the same limit across languages (`S(` repeated `d` times, `Z`, then `)` repeated `d` times, as one expression in a function; `weave index` exit status 134 is the abort):
+
+| Language | Passes | Aborts |
+| :--- | :--- | :--- |
+| Rust | 500, 1,000 | 2,000, 3,000, 5,000, 10,000, 20,000, 40,000 |
+| JavaScript, Python, Go, Java | 1,000 | 5,000 |
+
+Every extractor recurses once per AST level, and parser-pool workers had Rust's default 2 MiB stack. Fix: the pool (`bounded_parser_pool`, falling back to default stacks if the host refuses the reservation) and the thread every command runs on now have a 256 MiB stack (`weave_graph_parse::EXTRACT_STACK_BYTES`); the stack is address space, committed only when a deep file uses it. `parser_pool_survives_a_deeply_nested_source_file` (20,000 levels) aborts the test process when the stack size is removed (checked) and passes with it. With the fix, `rust-lang/rust` indexes in 271 s (579 MB peak RSS) and `llvm-project` in 839 s (1.18 GB), the "as shipped" rows of §12.10. Checked on one repository that never overflowed: `golang/go` indexed with the fixed build in 70.9 s at 285.0 MiB peak RSS, against 79.9 s at 296.1 MiB with the `5f818f9` build, with identical node and edge counts (160,747 / 1,397,200). The load average was 0.9 against 1.6, so the time difference is not attributable; the RSS did not rise. One repository, one run.

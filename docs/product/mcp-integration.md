@@ -157,7 +157,7 @@ To bind the agent session to a non-`internal` identity (sees only `pub`-visible 
 
 ## 3. Tool Specifications
 
-When initialized, `weave serve --mcp` advertises **7 unconditional tools** — no feature flag needed for any of them — plus one more per optional feature compiled in: **+2** with `--features notes` (`weave_pin_note`/`weave_recall_notes`), **+1** with `--features vector` (`weave_search_semantic`), **+1** with `--features policy-lint` (`weave_policy_lint`), **+1** with `--features fts` (`weave_find_all`) — up to **12 tools** with `--features custom,notes` (the `custom` bundle already includes `fts`, `vector`, and `policy-lint`, so `--features custom` alone advertises 10; `vector` itself pulls in `fts`).
+When initialized, `weave serve --mcp` advertises **8 unconditional tools** — no feature flag needed for any of them — plus one more per optional feature compiled in: **+2** with `--features notes` (`weave_pin_note`/`weave_recall_notes`), **+1** with `--features vector` (`weave_search_semantic`), **+1** with `--features policy-lint` (`weave_policy_lint`), **+1** with `--features fts` (`weave_find_all`), **+1** with `--features hygiene` (`weave_hygiene`) — up to **14 tools** with `--features custom,notes,hygiene` (the `custom` bundle already includes `fts`, `vector`, and `policy-lint`, so `--features custom` alone advertises 11; `vector` itself pulls in `fts`).
 
 ```mermaid
 flowchart LR
@@ -166,6 +166,7 @@ flowchart LR
     MCP --> API[weave_file_api]
     MCP --> Trace[weave_trace_calls]
     MCP --> Blast[weave_impact_radius]
+    MCP --> WTI[weave_working_tree_impact]
     MCP --> Fresh[weave_check_freshness]
     MCP --> Explore[weave_explore]
     MCP --> Verify[weave_verify]
@@ -173,26 +174,27 @@ flowchart LR
     MCP --> FindAll[weave_find_all]
     MCP --> Search[weave_search_semantic]
     MCP --> Lint[weave_policy_lint]
+    MCP --> Hyg[weave_hygiene]
 ```
 
 ### Tool Inventory
 
-| Tool | Profile / Tier | Purpose | Token Cost |
+| Tool | Availability | Purpose | Token Cost |
 | :--- | :--- | :--- | :--- |
-| `weave_repo_map` | Base | Progressive architectural orientation of top modules. | ~200 tokens |
-| `weave_file_api` | Base | Wiring cards of requested source files: each symbol's name, kind, line span and signature, optionally its first doc-comment sentence. | Adaptive |
-| `weave_trace_calls` | Base | Multi-hop inbound and outbound call chain traversal. | Adaptive |
-| `weave_impact_radius`| Base | Transitive topological blast radius of code edits. | Adaptive |
-| `weave_working_tree_impact` | Base | Blast radius of uncommitted edits in one call: touched symbols, their dependents, and candidate tests. | Adaptive |
-| `weave_check_freshness` | Base | Reconciles the indexed graph against the live working tree (`Fresh`/`Behind`/`Dirty`/`Unknown`) before trusting other tools' answers. | Low |
-| `weave_explore` | Base | Composes repo map, file API, call trace, impact radius, and an exact source excerpt behind one token budget — an additional orientation tool, not a replacement for the four narrow ones. | Adaptive |
-| `weave_verify` | Base | Checks one file for phantom symbols (calls/references with no matching indexed symbol) before an edit is presented. | Low |
-| `weave_find_all` | Search (`fts`) | Exhaustive, deterministic text search over every indexed symbol's body/doc comment, grouped by enclosing symbol — never a ranked top-N. | Adaptive |
-| `weave_pin_note` | Knowledge (`notes`) | Pin persistent or ephemeral architectural context. | Low |
-| `weave_recall_notes` | Knowledge (`notes`) | Retrieve live pinned notes (expired notes filtered). | Low |
-| `weave_search_semantic` | Search (`vector`) | Optional vector similarity search over AST-bounded chunks. Learned semantic quality and ANN performance are not certified. | Adaptive |
-| `weave_policy_lint` | Governance (`policy-lint`) | Evaluates `.weave/policy.yaml` architectural boundary rules against the indexed graph. | Adaptive |
-| `weave_hygiene` | Quality (`hygiene`) | Evaluates Tree-sitter AST + 40-dim SimHash code hygiene (`score`, `rl_hygiene`, `archetype`, symbol-attributed `squiggles`), enforcing active `RbacGuard` visibility. | Low |
+| `weave_repo_map` | Standard, Custom | Progressive architectural orientation of top modules. | ~200 tokens |
+| `weave_file_api` | Standard, Custom | Wiring cards of requested source files: each symbol's name, kind, line span and signature, optionally its first doc-comment sentence. | Adaptive |
+| `weave_trace_calls` | Standard, Custom | Multi-hop inbound and outbound call chain traversal. | Adaptive |
+| `weave_impact_radius`| Standard, Custom | Transitive topological blast radius of code edits. | Adaptive |
+| `weave_working_tree_impact` | Standard, Custom | Blast radius of uncommitted edits in one call: touched symbols, their dependents, and candidate tests. | Adaptive |
+| `weave_check_freshness` | Standard, Custom | Reconciles the indexed graph against the live working tree (`Fresh`/`Behind`/`Dirty`/`Unknown`) before trusting other tools' answers. | Low |
+| `weave_explore` | Standard, Custom | Composes repo map, file API, call trace, impact radius, and an exact source excerpt behind one token budget — an additional orientation tool, not a replacement for the four narrow ones. | Adaptive |
+| `weave_verify` | Standard, Custom | Checks one file for phantom symbols (calls/references with no matching indexed symbol) before an edit is presented. | Low |
+| `weave_find_all` | Standard, Custom (`fts`) | Exhaustive, deterministic text search over every indexed symbol's body/doc comment, grouped by enclosing symbol — never a ranked top-N. | Adaptive |
+| `weave_pin_note` | Optional add-on (`notes`) | Pin persistent or ephemeral architectural context. | Low |
+| `weave_recall_notes` | Optional add-on (`notes`) | Retrieve live pinned notes (expired notes filtered). | Low |
+| `weave_search_semantic` | Standard, Custom (`vector`) | Optional vector similarity search over AST-bounded chunks. Learned semantic quality and ANN performance are not certified. | Adaptive |
+| `weave_policy_lint` | Custom (`policy-lint`) | Evaluates `.weave/policy.yaml` architectural boundary rules against the indexed graph. | Adaptive |
+| `weave_hygiene` | Optional add-on (`hygiene`) | Evaluates Tree-sitter AST + 40-dim SimHash code hygiene (`score`, `rl_hygiene`, `archetype`, symbol-attributed `squiggles`), enforcing active `RbacGuard` visibility. | Low |
 
 ---
 
@@ -544,7 +546,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
 ```bash
 echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | weave serve --mcp
 ```
-**Expected Response:** A JSON object containing the tool schemas for all 7 unconditional tools (`weave_repo_map`, `weave_file_api`, `weave_trace_calls`, `weave_impact_radius`, `weave_check_freshness`, `weave_explore`, `weave_verify`), plus any optional tools enabled at build time (§3).
+**Expected Response:** A JSON object containing the tool schemas for all 8 unconditional tools (`weave_repo_map`, `weave_file_api`, `weave_trace_calls`, `weave_impact_radius`, `weave_working_tree_impact`, `weave_check_freshness`, `weave_explore`, `weave_verify`), plus any optional tools enabled at build time (§3).
 
 ### Test Calling `weave_repo_map`
 ```bash
