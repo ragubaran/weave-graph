@@ -819,3 +819,38 @@ Fixed: `BlastReport` gained `untested_touched` — `exported_touched` filtered t
 Recall confirmed with a dedicated fixture rather than a sixth real mutation (none of the five touch an actually-untested exported symbol): `untested_touched_flags_an_exported_symbol_with_no_test_caller` (`blast/tests.rs`) indexes a real two-function PR, `do_thing` (called by `test_do_thing`, a real graph edge, not a naming-convention match alone) and `untested_thing` (no caller at all) — only `untested_thing` is flagged.
 
 `cargo test --workspace` (233/233 default) and `--features custom,hygiene` (517/517) pass; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (default and `--features custom,hygiene`) are clean.
+
+### 12.17 P19.14 — Real-Repository Memory vs. Core Invariant 4, Profiled (2026-12-20)
+
+Core Invariant 4 states peak memory must never exceed 80 MiB for 500k symbols. The `kubernetes` figures already in this document (§1, `209.4 MiB` peak / `111.6 MiB` MCP RSS) were measured against `weave-core` (8-language, `--no-default-features`), not the configuration that actually ships: `weave`/`weave-custom` both carry `lang-extended` (plus `fts`+`vector`) as Cargo defaults. Re-indexed `kubernetes/kubernetes` from scratch with the real shipped-default binary (`--features custom`, which pulls in `lang-extended` by default) to find the real-world peak.
+
+**Method**: `WEAVE_INDEX_TIMINGS=1 weave index`, with a background sampler polling `/proc/<pid>/status` `VmRSS` every 0.2 s against elapsed time, correlated against the run's own per-phase timing breakdown.
+
+**Result** (full re-index, `files=27145 symbols=1,252,050 edges=1,698,844`, `639.48 s` total — `8.4×` more symbols than the `weave-core` run's `211,159`):
+
+| Phase | Window | Peak RSS | Avg RSS |
+| :--- | :--- | ---: | ---: |
+| `nodes` (parse) | 0.0–127.9 s | 323.1 MiB | 227.5 MiB |
+| `project_index` | 127.9–132.9 s | 299.7 MiB | 281.6 MiB |
+| `edges` (resolve) | 132.9–161.5 s | 312.2 MiB | 229.6 MiB |
+| `recreate_indexes` | 161.5–171.9 s | 220.7 MiB | 220.6 MiB |
+| `optional` (FTS5 + vector) | 171.9–625.9 s | **1,022.1 MiB** | 742.9 MiB |
+| `promote` | 625.9–639.5 s | 585.3 MiB | 585.3 MiB |
+
+Overall peak: **1,022.1 MiB** at `t=198.0s`, inside `optional`. MCP session against the finished index (20 `weave_repo_map` calls over stdio): `1:24.38` wall, **508.3 MiB** (`520,528` KiB) peak RSS.
+
+**Finding**: the core graph-building pipeline — the part Core Invariant 4's envelope actually describes (parse, project-index, edge-resolve, index-recreate) — peaks at only `323.1 MiB` for 1.25M symbols, a reasonable scaling from the invariant's `80 MiB`/`500k` reference point. The `optional` stage — FTS5 full-text indexing plus vector embeddings, both Cargo defaults in every shipped tier (`fts`+`vector` ship in `team` and `custom` alike) — is responsible for **71.0%** of total indexing wall time and more than **3×** the peak RSS of the core pipeline (`1,022.1 MiB` vs `323.1 MiB`). This is the real, measured root cause behind the invariant's real-world violation on a repository this size: not the core graph builder, but the optional indexing stage that ships on by default.
+
+This is a profiling result, not a fix: no code changed. The exit criterion this doc's own P19.14 entry sets — "profile, then either add a real-corpus gate or restate the invariant's scope" — is a product decision not yet made; see `docs/impl.md` and `docs/issues.md` (PERF-G20) for status.
+
+### 12.18 P19.15 — `callers`/`callees` Latency Asymmetry, Profiled (2026-12-20)
+
+An earlier measurement found `weave query callers(...)` and `callees(...)`/`impact(...)` latency diverging sharply on large repositories, read as a direction-based slowness. Root-caused on the VM against cached `torvalds/linux` (`1.3 GiB` `.weave/graph.db`, `4.4M` edges) and `kubernetes` (`418 MiB`, matching `extractor_version`) indexes: the two query paths have completely independent cost models, and the earlier numbers are an artifact of which symbol was benchmarked, not a stable per-direction cost.
+
+**`callees`/`impact`** (`query.rs`'s `run_unmasked`/`run_masked`): call `CsrGraph::load(storage)` on every invocation, rebuilding the full adjacency structure from every edge in the database — a cost that scales with total repo edge count, not with the query's own traversal size. Confirmed: `callees(printk)` (near-zero actual callees) took `21.11 s` cold / `~11.1–11.5 s` warm across repeated runs; `callees(rspi_can_dma)` (an obscure leaf, 2 results) took `11.52 s` — nearly identical to warm `printk`, confirming a fixed per-call cost independent of result size.
+
+**`callers`** (`query.rs`'s `callers_text`): does not use the CSR. A hand-rolled, **unbounded-depth** BFS via `storage.get_callers` (one indexed SQL query per queued node, backed by `idx_edges_target`, each individually O(k)), computing the symbol's entire transitive upward closure with no depth limit. Confirmed: `callers(rspi_can_dma)` (near-zero callers) = `0.01 s`. `callers(printk)` (a kernel-wide hub) = `38.31 s`, `488,831` output lines — the symbol's near-total upward closure. `callers(mutex_lock)` (`162,770` direct callers) **did not finish in 120 s**. Cross-validated on `kubernetes`: `callers(errnoErr)` (`45,195` direct callers) = `9.22 s`, `97,960` lines; `callees(errnoErr)` = `3.50 s`, no results — matching the original measurement's kubernetes and linux rows almost exactly, for the reasons above rather than a direction-based bug.
+
+**Finding**: two orthogonal cost drivers, not one. `callees`/`impact` pay a repo-size-scaled fixed `CsrGraph::load` cost on every call. `callers` pays a symbol-popularity-scaled unbounded BFS cost, one SQL round-trip per node, no depth cap — which can blow up catastrophically for a hub symbol (confirmed: did not finish in 120 s for `mutex_lock`). Neither is "faster" or "slower" in general; each degrades on a different axis (total repo size vs. the specific symbol's caller-closure size).
+
+Profiling result only, per this doc's own P19.15 exit criterion ("profiling result recorded before any fix") — no change to `callers_text` or the `CsrGraph::load` call sites. See `docs/issues.md` (PERF-G21).
