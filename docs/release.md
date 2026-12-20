@@ -387,8 +387,28 @@ automates three of the four distribution channels above:
    (glibc + musl x86_64, musl aarch64 via `cross`), macOS (arm64/x86_64), and
    Windows, each packaged as a checksummed archive.
 4. **`publish-release`** — collects every archive, builds a consolidated
-   `SHA256SUMS.txt`, and creates the GitHub Release via
+   `SHA256SUMS.txt`, attests build provenance for every archive
+   (`actions/attest-build-provenance`), keylessly signs each archive with
+   `cosign sign-blob` (Sigstore public-good instance, GitHub Actions OIDC —
+   no private key held or rotated), and creates the GitHub Release via
    `softprops/action-gh-release`.
+
+**Verifying a downloaded archive** (replace `TAG` and the archive filename):
+
+```bash
+# Provenance: confirms the file was built by this repo's release.yml,
+# from the tagged commit, in a GitHub-run workflow (no local build claims).
+gh attestation verify weave-TAG-x86_64-unknown-linux-gnu.tar.gz \
+  --repo ragubaran/weave-graph
+
+# Signature: confirms the file matches what that workflow run signed,
+# keylessly, against Sigstore's public-good transparency log.
+cosign verify-blob \
+  --bundle weave-TAG-x86_64-unknown-linux-gnu.tar.gz.sigstore.json \
+  --certificate-identity "https://github.com/ragubaran/weave-graph/.github/workflows/release.yml@refs/tags/TAG" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  weave-TAG-x86_64-unknown-linux-gnu.tar.gz
+```
 
 **Not yet automated**: crates.io (§3), npm (§4), and PyPI (§5) publishing, and
 the Homebrew tap formula bump (§2.5), remain manual steps — follow their
@@ -424,6 +444,9 @@ To release version `1.0.1` on the maturity target date, **10 October 2026**
    ```
 5. **Monitor CI/CD release workflow**:
    Observe `.github/workflows/release.yml` for execution and verify all 4 channels.
+6. **Verify provenance and signature on a published archive**:
+   run both commands under "Verifying a downloaded archive" above against
+   one real asset from the new release.
 
 ---
 

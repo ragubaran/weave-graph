@@ -278,6 +278,10 @@ jobs:
     name: Publish GitHub Release
     needs: [prepare-tag, build-binaries]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -294,6 +298,27 @@ jobs:
           cd release-assets
           cat *.sha256 > SHA256SUMS.txt
           rm -f *.sha256
+
+      # P19.10: GitHub-native provenance (who built it, from which workflow
+      # run and commit) plus a keyless Sigstore signature per archive — no
+      # private key to leak or rotate, verified against GitHub's OIDC issuer.
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.tar.gz
+            release-assets/*.zip
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless-Sign Each Archive (Sigstore)
+        run: |
+          cd release-assets
+          for f in *.tar.gz *.zip; do
+            [ -e "$f" ] || continue
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
+          done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
