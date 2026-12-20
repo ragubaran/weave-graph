@@ -32,6 +32,22 @@ fn is_public_treats_an_unrecognized_extension_as_internal() {
     assert!(!is_public(&unknown));
 }
 
+/// Python's visibility rule ("doesn't start with `_`") and C/C++'s
+/// ("doesn't start with `static`") both default to true on empty input —
+/// the per-file `<module>` anchor node (GRAPH-06) must never ride that
+/// default to a masked viewer, or a file with zero visible real symbols
+/// would still leak its path through this one anchor.
+#[test]
+fn is_public_never_treats_the_module_anchor_node_as_public() {
+    let mut anchor = node("app/secret.py", "<module>", "");
+    anchor.kind = "module".to_string();
+    assert!(!is_public(&anchor));
+
+    let mut anchor_c = node("app/secret.c", "<module>", "");
+    anchor_c.kind = "module".to_string();
+    assert!(!is_public(&anchor_c));
+}
+
 #[test]
 fn guard_for_unconfigured_subject_resolves_to_anonymous() {
     let dir = tempfile::tempdir().unwrap();

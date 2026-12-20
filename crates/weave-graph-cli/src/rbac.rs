@@ -138,7 +138,16 @@ fn github_identity_from_endpoint(endpoint: &str, token: &str) -> Option<Identity
 /// so RBAC visibility and that gate never disagree. A path with no
 /// recognized language is treated as fully internal — the safer default
 /// for an extension this crate can't classify.
+///
+/// The per-file `<module>` anchor node (GRAPH-06) never carries real
+/// signature or name content for a visibility rule to judge — several
+/// languages' rules default to "public" on empty input (e.g. Python's
+/// "doesn't start with `_`"), which would leak a file's path to a masked
+/// viewer even when every real symbol in it is private. Always internal.
 fn is_public(node: &Node) -> bool {
+    if node.kind == "module" {
+        return false;
+    }
     match Language::from_path(Path::new(&node.path)) {
         Some(language) => {
             let rule = visibility_rule(language);
