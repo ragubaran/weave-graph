@@ -58,7 +58,57 @@ notes = ["weave-graph-core/notes", "weave-graph-mcp/notes"]
 # 8-core-language binary (impl.md M3.8's binary-size fix) as a side effect
 # of there being something in `default` to opt out of for the first time.
 default = ["lang-extended"]
-lang-extended = ["weave-graph-parse/lang-extended"]
+# One passthrough per extended grammar (P19.9), mirroring
+# `weave-graph-parse`'s own split: this crate's own `#[cfg(feature = "lang-x")]`
+# gates (verify.rs's `language_name`, index.rs's `is_data_file`) check these
+# names directly, so `lang-extended` must enable all of them, not just
+# forward to `weave-graph-parse/lang-extended` — the same aggregation
+# `weave-graph-parse`'s own `lang-extended` does for its 21.
+lang-extended = [
+    "weave-graph-parse/lang-extended",
+    "lang-bash",
+    "lang-csharp",
+    "lang-css",
+    "lang-dart",
+    "lang-elixir",
+    "lang-haskell",
+    "lang-html",
+    "lang-json",
+    "lang-kotlin",
+    "lang-lua",
+    "lang-php",
+    "lang-powershell",
+    "lang-properties",
+    "lang-r",
+    "lang-ruby",
+    "lang-scala",
+    "lang-sql",
+    "lang-swift",
+    "lang-toml",
+    "lang-yaml",
+    "lang-zig",
+]
+lang-bash = ["weave-graph-parse/lang-bash"]
+lang-csharp = ["weave-graph-parse/lang-csharp"]
+lang-css = ["weave-graph-parse/lang-css"]
+lang-dart = ["weave-graph-parse/lang-dart"]
+lang-elixir = ["weave-graph-parse/lang-elixir"]
+lang-haskell = ["weave-graph-parse/lang-haskell"]
+lang-html = ["weave-graph-parse/lang-html"]
+lang-json = ["weave-graph-parse/lang-json"]
+lang-kotlin = ["weave-graph-parse/lang-kotlin"]
+lang-lua = ["weave-graph-parse/lang-lua"]
+lang-php = ["weave-graph-parse/lang-php"]
+lang-powershell = ["weave-graph-parse/lang-powershell"]
+lang-properties = ["weave-graph-parse/lang-properties"]
+lang-r = ["weave-graph-parse/lang-r"]
+lang-ruby = ["weave-graph-parse/lang-ruby"]
+lang-scala = ["weave-graph-parse/lang-scala"]
+lang-sql = ["weave-graph-parse/lang-sql"]
+lang-swift = ["weave-graph-parse/lang-swift"]
+lang-toml = ["weave-graph-parse/lang-toml"]
+lang-yaml = ["weave-graph-parse/lang-yaml"]
+lang-zig = ["weave-graph-parse/lang-zig"]
 # Route nodes/edges flow through the existing generic `Node.kind`/`Edge.kind`
 # string pipeline, no CLI-side special-casing required. Standalone opt-in
 # on Standard; shipped by default on Custom (see `custom` below).

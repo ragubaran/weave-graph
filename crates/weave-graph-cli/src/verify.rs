@@ -362,7 +362,32 @@ fn language_name(path: &str) -> Option<&'static str> {
         Language::Java => "java",
         Language::C => "c",
         Language::Cpp => "cpp",
-        #[cfg(feature = "lang-extended")]
+        // Reachable whenever any extended language's feature is on — every
+        // zero-cost derived language rides one of these or `lang-extended`
+        // itself, which turns all of them on too (P19.9).
+        #[cfg(any(
+            feature = "lang-bash",
+            feature = "lang-csharp",
+            feature = "lang-css",
+            feature = "lang-dart",
+            feature = "lang-elixir",
+            feature = "lang-haskell",
+            feature = "lang-html",
+            feature = "lang-json",
+            feature = "lang-kotlin",
+            feature = "lang-lua",
+            feature = "lang-php",
+            feature = "lang-powershell",
+            feature = "lang-properties",
+            feature = "lang-r",
+            feature = "lang-ruby",
+            feature = "lang-scala",
+            feature = "lang-sql",
+            feature = "lang-swift",
+            feature = "lang-toml",
+            feature = "lang-yaml",
+            feature = "lang-zig"
+        ))]
         _ => "other",
     })
 }

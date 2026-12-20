@@ -143,5 +143,5 @@ fn member_name(navigation_expression: Node, source: &[u8]) -> Option<String> {
     Some(text(member, source).to_string())
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-swift"))]
 mod tests;

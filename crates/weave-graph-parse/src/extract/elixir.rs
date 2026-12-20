@@ -326,5 +326,5 @@ fn push_symbol(
     moniker
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-elixir"))]
 mod tests;

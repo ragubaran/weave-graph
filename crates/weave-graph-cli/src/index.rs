@@ -14,7 +14,15 @@ use weave_graph_core::doc_comment::doc_comment_above;
 #[cfg(any(feature = "vector", feature = "fts"))]
 use weave_graph_core::doc_comment::line_starts as source_line_starts;
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
-#[cfg(all(feature = "fts", feature = "lang-extended"))]
+#[cfg(all(
+    feature = "fts",
+    any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    )
+))]
 use weave_graph_parse::Language;
 use weave_graph_parse::{
     EXTRACT_STACK_BYTES, ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge,
@@ -671,24 +679,51 @@ fn cap_fts_body(body: &str) -> &str {
 /// A data file's "symbol" is a JSON/YAML/TOML/properties key, whose span
 /// runs to its value's end — indexing that whole subtree as searchable
 /// body text is what let one 3 MB JSON file blow up a real index from
-/// 6.55 MiB to 41.77 MiB (measured, Phase 19). Those `Language` variants
-/// exist only under `lang-extended`; without it, no file can match them,
-/// so this is unconditionally `false` rather than needing its own gate
-/// at the (single) call site.
-#[cfg(feature = "fts")]
+/// 6.55 MiB to 41.77 MiB (measured, Phase 19). Each of those four
+/// `Language` variants now has its own feature (P19.9), so each check
+/// below is gated on its own rather than all four moving together.
+#[cfg(all(
+    feature = "fts",
+    any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    )
+))]
 fn is_data_file(path: &str) -> bool {
-    #[cfg(feature = "lang-extended")]
-    {
-        matches!(
-            Language::from_path(Path::new(path)),
-            Some(Language::Json | Language::Yaml | Language::Toml | Language::Properties)
-        )
+    let lang = Language::from_path(Path::new(path));
+    #[cfg(feature = "lang-json")]
+    if matches!(lang, Some(Language::Json)) {
+        return true;
     }
-    #[cfg(not(feature = "lang-extended"))]
-    {
-        let _ = path;
-        false
+    #[cfg(feature = "lang-yaml")]
+    if matches!(lang, Some(Language::Yaml)) {
+        return true;
     }
+    #[cfg(feature = "lang-toml")]
+    if matches!(lang, Some(Language::Toml)) {
+        return true;
+    }
+    #[cfg(feature = "lang-properties")]
+    if matches!(lang, Some(Language::Properties)) {
+        return true;
+    }
+    false
+}
+
+#[cfg(all(
+    feature = "fts",
+    not(any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    ))
+))]
+fn is_data_file(path: &str) -> bool {
+    let _ = path;
+    false
 }
 
 /// Backfills `body`/`doc_comment` FTS text for every node in `for_each_node`,

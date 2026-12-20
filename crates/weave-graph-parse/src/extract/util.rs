@@ -59,9 +59,14 @@ fn collapse_and_cap(raw: &str) -> String {
 /// properties), kept separate from `signature`'s whitespace-collapsing
 /// header style since a data value's first line is already one line, and
 /// a minified file (a committed `coverage.json`, measured) has no second
-/// line to stop at without this cap. Its only callers (`extract/query_vm.rs`)
-/// are `lang-extended`-only, so this follows the same gate.
-#[cfg(feature = "lang-extended")]
+/// line to stop at without this cap. Its only callers are those four
+/// `extract/query_vm.rs` functions, so it follows their features (P19.9).
+#[cfg(any(
+    feature = "lang-json",
+    feature = "lang-yaml",
+    feature = "lang-toml",
+    feature = "lang-properties"
+))]
 pub(crate) fn first_line_capped(node: Node, source: &[u8]) -> String {
     cap_chars(
         text(node, source).lines().next().unwrap_or("").trim(),
@@ -70,9 +75,9 @@ pub(crate) fn first_line_capped(node: Node, source: &[u8]) -> String {
 }
 
 /// Same as `signature`, but for grammars (Kotlin, PowerShell) whose body
-/// child has no field name — found by node kind instead. Those extractors
-/// are `lang-extended`-only, so the helper follows the same gate.
-#[cfg(feature = "lang-extended")]
+/// child has no field name — found by node kind instead. Follows the
+/// union of its two callers' own features (P19.9).
+#[cfg(any(feature = "lang-kotlin", feature = "lang-powershell"))]
 pub(crate) fn signature_by_body_kind(node: Node, source: &[u8], body_kind: &str) -> String {
     let mut cursor = node.walk();
     let header_end = node
