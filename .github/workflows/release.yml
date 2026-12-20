@@ -232,6 +232,17 @@ jobs:
           CFLAGS_aarch64_unknown_linux_musl: "-D_GNU_SOURCE -include stdint.h -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t"
         run: cross build --release --locked --bin weave --target ${{ matrix.target }} --features ${{ matrix.features }}
 
+      # RELEASE-02 (docs/issues.md): the published archives this job builds
+      # had no size gate at all, so a dependency bump could grow past
+      # plan §2.2's 50 MiB extended target unnoticed until a user downloaded
+      # it. Gates the exact binary this job publishes, not a proxy build.
+      - name: Verify release artifact size budget (<= 50 MiB)
+        shell: bash
+        run: |
+          size=$(wc -c < "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" | tr -d ' ')
+          echo "variant=${{ matrix.variant }} target=${{ matrix.target }} bytes=$size budget=52428800"
+          test "$size" -le 52428800
+
       - name: Package Binary & Checksum (Unix)
         if: matrix.os != 'windows-latest'
         run: |

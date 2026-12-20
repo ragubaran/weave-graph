@@ -514,6 +514,7 @@ pub(crate) fn unresolved_names(
 /// Languages whose build rejects an undefined name, so an unresolved
 /// reference there means the resolver could not follow a call (a method,
 /// a macro, a trait item), not that a symbol is missing.
+#[cfg(feature = "pr-review")]
 pub(crate) fn compiler_checked(path: &str) -> bool {
     matches!(
         language_name(path),

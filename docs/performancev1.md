@@ -790,3 +790,20 @@ The 86 new symbols: 45 `enum`, 27 `type_alias`, 12 `trait`, 1 `union`, 1 `macro`
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (default features) and `--features custom,hygiene -- -D warnings`, `cargo build --workspace --no-default-features`, `cargo test --workspace` (232/232 default) and `--features custom,hygiene` (514/514) all pass. `cargo llvm-cov --package weave-graph-parse --all-features --summary-only` (after `cargo llvm-cov clean --workspace` — mixing a plain `cargo build`/`test` with an instrumented `llvm-cov` build in the same target directory silently stales the profile data and under-reports every file, the cause of an initial 55% reading for `extract/rust.rs` that a clean rebuild corrected): 90.41% total lines, above the 90% floor.
 
 **Limitation**: trait method *declarations* without a body (`fn bye(&self) -> String;`, parsed as `function_signature_item`, a distinct tree-sitter node from `function_item`) are still not indexed as symbols — a narrower, separately named gap this fix did not take on.
+
+### 12.15 RELEASE-02 — Shipped-Archive Size Gate (2026-12-20)
+
+`release.yml`'s `build-binaries` job (the matrix that builds every published `weave`/`weave-custom` archive, across every target) had no size check at all: `scripts/profile_matrix.sh` only measures `--no-default-features` plus one feature at a time (`core`, `fts`, `lang-extended`, `vector`, `slm`), never the actual `team`/`custom` feature sets with Cargo defaults on that the release matrix builds — the artifact-budget CI job gates only the `core` profile.
+
+Fixed: a step added right after each matrix entry's build step (both the native and `cross`-built paths) reads the just-built binary's byte size and fails that job if it exceeds 52,428,800 bytes (50 MiB) — gating the literal binary the next step packages and publishes, not a proxy build.
+
+Measured while adding it (`x86_64-unknown-linux-gnu`, this branch, matching `release.yml`'s own `--features team`/`--features custom`):
+
+| Variant | Bytes | MiB | Budget |
+| :--- | ---: | ---: | ---: |
+| `team` | 46,703,080 | 44.55 | 50 |
+| `custom` | 47,182,280 | 45.00 | 50 |
+
+Both pass with headroom (published `v1.0.1` was 44.51 / 44.95 MiB; `team`/`custom` gaining `viz`/`watch`/`framework-routes` as defaults since then moved these by well under 1%).
+
+**Found while measuring, fixed alongside**: building `--features team` alone (without `hygiene`, without `pr-review`) emitted a real `dead_code` warning — `verify::compiler_checked` is called only from `pr_review.rs`, which is itself `#[cfg(feature = "pr-review")]`-gated, a feature `custom` enables and `team` does not. `cargo clippy --workspace --all-targets -- -D warnings` never caught this because `--all-targets` also builds the crate's test binaries, where a `#[cfg(test)]` call masked it; the plain release `cargo build --bin weave --features team` that `release.yml` actually runs has no such mask. Fixed the same way P19.19 already gated other pr-review-only helpers: `#[cfg(feature = "pr-review")]` on `compiler_checked`'s definition. Re-verified: `cargo build --release --locked --bin weave --features team` is warning-free; `cargo test --workspace` (232/232) and `--features custom,hygiene` (514/514) still pass; `cargo clippy --workspace --all-targets -- -D warnings` and `--features custom,hygiene -- -D warnings` both clean.
