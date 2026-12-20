@@ -87,6 +87,8 @@ pub fn build_modules(nodes: &[Node], file_edges: &HashMap<(String, String), f64>
 /// Names a module after the directory most of its files share — falls
 /// back to a bare id when the files don't agree on one (mixed top-level
 /// dirs, or single-file modules with no meaningful shared prefix).
+/// Ties go to the alphabetically first directory so a label never depends
+/// on hash-map iteration order.
 fn module_label(files: &[String]) -> String {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for f in files {
@@ -95,10 +97,11 @@ fn module_label(files: &[String]) -> String {
             *counts.entry(dir).or_insert(0) += 1;
         }
     }
-    counts
-        .into_iter()
-        .max_by_key(|(_, count)| *count)
-        .map(|(dir, _)| dir.to_string())
+    let mut ranked: Vec<(&str, usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    ranked
+        .first()
+        .map(|(dir, _)| (*dir).to_string())
         .unwrap_or_else(|| "(root)".to_string())
 }
 

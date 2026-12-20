@@ -739,3 +739,31 @@ After §2's revision `b971593`, `weave-graph-cli/Cargo.toml` changed `team = [..
 | **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,789,672` | `14.10 MiB` | `+189.28 KiB` |
 
 `cargo fmt --check`, `cargo clippy --workspace --all-targets --features custom -- -D warnings`, `cargo test --workspace --features custom`, `scripts/verify_envelope.sh` (6/6) and `scripts/feature_isolation.sh viz watch framework-routes` (PASS, `rss_kb` within 128 KB of `default`, `query_us` within +25%) all pass on this build. Published-archive sizes (Cargo defaults on, extended languages) are `46,662,728` B (`weave`, 44.50 MiB) and `47,130,728` B (`weave-custom`, 44.95 MiB), against §11.2's `v1.0.1` figures of `46,674,280` B / `47,135,176` B — both slightly smaller, not larger; `viz` adds no code of its own, `watch`/`framework-routes` are small next to `lang-extended`'s 21 grammars, and other code changed between the two builds (ROBUST-01's stack handling, GRAPH-04's new symbol kind), so the net direction here is not attributable to this feature change alone.
+
+### 12.13 `weave pr-review`'s Report Redesigned for a Human Reader (2026-12-20)
+
+Reviewing the `Blast-Radius Review` CI job's own posted comment (commit `575ddf0`'s diff against `origin/develop`: 1,842 impacted symbols, 49 exported symbols, 27 modules, 79 changed files) found it 28,119 bytes and 1,300 findings, every one `warning` severity. Of the 1,299 `phantom:` (unresolved-reference) findings: 1,243 were in `.rs` files — a Rust build already rejects an undefined name, so these are calls the resolver failed to follow (stdlib/local methods, external types, this repo's own `enum`/`trait`/`type`-alias names not yet indexed — GRAPH-05), not missing symbols — the remaining 56 were `.py`/`.sh`. Three further defects, found reading the same comment: `module_label` (`weave-graph-core/src/modules.rs`) broke a tie between equally-sized directories with `HashMap::into_iter().max_by_key()`, so the same diff could label a module differently on different runs; the "Exported contract surface touched" section listed `Cargo.toml` dependency keys and shell-script function names next to real library API; "Candidate tests" listed fixture helpers (`Repo::new`, `Fixture::write`) alongside real tests.
+
+**Fixed** (`blast.rs`, `blast/render.rs`, `pr_review.rs`, `pr_review/render.rs`, `modules.rs`):
+
+1. A Rust/Go/Java/C/C++ unresolved reference is now `info` severity, not `warning` — `verify::compiler_checked` names the five languages whose build already rejects an undefined name.
+2. Phantom findings group per file (`Finding.items: Vec<String>`, one finding per file naming every unresolved reference in it) instead of one finding per name.
+3. Findings sort by severity, then by rule (`guardrail_modified` > `contract:` > `policy:` > `hygiene-` > `oversized-blast-radius` > `phantom:`), then by id — real warnings and blockers always lead the list.
+4. `module_label` sorts candidates by count desc then name asc and takes the first, a deterministic tie-break (regression test `module_label_breaks_a_tie_by_directory_name_every_time`, 32 iterations); module rows in the report are sorted by impacted-symbol count, duplicate labels get a numbered suffix, and each row names its top-3 most-affected files.
+5. The exported-touched section splits into "Exported API touched" (real source) and "Scripts and config keys" (`is_support_path`: build/config/data file extensions and `scripts/`/`examples`/`benches` paths).
+6. `is_runnable_test` only counts a free function named `test_*` or in a test path, and a method only when it is both in a test path and named like a test — excludes fixture helpers.
+7. The report leads with one H2, a one-line facts summary, and a `Next steps` list (blockers to resolve, warnings to review, linked repos to re-check, tests to run, largest impacted modules); long sections (changed files, impacted symbols/modules, exported API, scripts/config, tests) collapse behind `<details>` on markdown (`--format html`'s `<pre>` keeps flat lists, via a `collapse: bool` threaded through every renderer).
+
+**Verification**, re-running `weave-custom pr-review --format json`/`--format md` against the identical diff (fresh clone at the branch tip, same base):
+
+| Metric | Before | After | Delta |
+| :--- | ---: | ---: | ---: |
+| Findings | 1,300 | 61 | `-95.3%` |
+| — `warning` severity | 1,300 | 6 | `-99.5%` |
+| — `info` severity | 0 | 55 | n/a |
+| Markdown comment size | 28,119 B | 17,579 B | `-37.5%` |
+| JSON report size | ~1,000,000 B | 539,282 B | `-46.1%` |
+
+Module labels were spot-checked across 3 repeated runs of the same diff: identical label assignment and ordering every time (previously non-deterministic on a tie). `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --features custom,hygiene -- -D warnings`, `cargo clippy --workspace --all-targets -- -D warnings` (default features), `cargo build --workspace --no-default-features`, and `cargo test --workspace --features custom,hygiene` (514/514 in `weave-graph-cli`, 0 failed) and `cargo test --workspace -p weave-graph-cli` (default features, 232/232) all pass. `cargo llvm-cov --package weave-graph-cli --features custom,hygiene --summary-only`: 92.38% line coverage crate-wide (above the 90% floor; the newest files, `blast/render.rs` 91.13% and `pr_review/render.rs` 83.61%, are both under the crate average but the crate total clears the gate).
+
+**Not done**: GRAPH-05 itself (the 97 of the 1,243 Rust phantom names that are this repo's own unindexed `enum`/`trait`/`type`-alias/`union` names) stays open — this change only stops misclassifying the resulting noise as a `warning`, it does not index those item kinds.

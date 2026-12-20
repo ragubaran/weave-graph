@@ -482,11 +482,7 @@ pub(crate) fn phantom_symbols(
 ) -> Result<Vec<Finding>, Box<dyn std::error::Error>> {
     let mut findings = Vec::new();
     for path in target_paths {
-        let is_rust = language_name(path) == Some("rust");
-        for name in storage.get_unresolved_refs_for_path("local", path)? {
-            if is_rust && RUST_STD_PRELUDE.contains(&name.as_str()) {
-                continue;
-            }
+        for name in unresolved_names(storage, path)? {
             findings.push(Finding {
                 check: "phantom_symbols",
                 file: path.clone(),
@@ -498,6 +494,31 @@ pub(crate) fn phantom_symbols(
         }
     }
     Ok(findings)
+}
+
+/// Unresolved reference names recorded for one file, minus the Rust
+/// prelude names. Not deduplicated: callers that group by file do that
+/// themselves, and `weave verify` output stays as it was.
+pub(crate) fn unresolved_names(
+    storage: &dyn Storage,
+    path: &str,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let is_rust = language_name(path) == Some("rust");
+    let names = storage.get_unresolved_refs_for_path("local", path)?;
+    Ok(names
+        .into_iter()
+        .filter(|name| !(is_rust && RUST_STD_PRELUDE.contains(&name.as_str())))
+        .collect())
+}
+
+/// Languages whose build rejects an undefined name, so an unresolved
+/// reference there means the resolver could not follow a call (a method,
+/// a macro, a trait item), not that a symbol is missing.
+pub(crate) fn compiler_checked(path: &str) -> bool {
+    matches!(
+        language_name(path),
+        Some("rust" | "go" | "java" | "c" | "cpp")
+    )
 }
 
 /// Submodule encapsulation violations: any edge whose source lies outside

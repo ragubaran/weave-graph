@@ -620,7 +620,7 @@ fn blast_flags_a_directly_edited_pub_fn_as_exported_contract_surface_touched() {
     )
     .unwrap();
     let md = fs::read_to_string(&md_path).unwrap();
-    assert!(md.contains("Exported contract surface touched"), "{md}");
+    assert!(md.contains("Exported API touched"), "{md}");
     assert!(md.contains("public_api"), "{md}");
 }
 
@@ -778,7 +778,7 @@ fn blast_includes_indexed_sha_candidate_tests_and_uncertainty_counts() {
     );
     let md = render_markdown(&report);
     assert!(md.contains("Indexed revision: `deadbeef1234`"), "{md}");
-    assert!(md.contains("### Candidate tests"), "{md}");
+    assert!(md.contains("Tests to run ("), "{md}");
     assert!(md.contains("Uncertainty:"), "{md}");
 }
 
@@ -986,7 +986,7 @@ fn is_test_path_recognizes_rust_jvm_jest_and_rspec_layouts() {
 }
 
 #[test]
-fn markdown_caps_changed_files_and_folded_module_members() {
+fn markdown_caps_changed_files_and_names_each_modules_top_files() {
     let files: Vec<String> = (0..30).map(|i| format!("f{i:02}.rs")).collect();
     let report = BlastReport {
         base: "main".into(),
@@ -1004,9 +1004,16 @@ fn markdown_caps_changed_files_and_folded_module_members() {
         unresolved_refs: 0,
     };
     let md = render_markdown(&report);
-    assert!(md.contains("f19.rs, and 10 more"), "{md}");
+    assert!(
+        md.contains("f19.rs, and 10 more"),
+        "changed-files line still caps at 20: {md}"
+    );
     assert!(!md.contains("f20.rs"), "{md}");
-    assert_eq!(md.matches("and 10 more").count(), 2, "{md}");
+    assert!(md.contains("| `core` |"), "module table row: {md}");
+    assert!(
+        md.contains("f00.rs, f01.rs, f02.rs, and 27 more"),
+        "a module row names only its top files, not every member: {md}"
+    );
     assert_eq!(
         report_to_json(&report)["changed_files"]
             .as_array()

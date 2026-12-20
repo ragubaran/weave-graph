@@ -282,7 +282,10 @@ fn phantom_symbol_reference_is_a_warning_that_does_not_fail_by_default() {
     )
     .unwrap();
     let text = fs::read_to_string(&out_path).unwrap();
-    assert!(text.contains("[warning]"), "{text}");
+    assert!(
+        text.contains("info finding"),
+        "Rust is compiler-checked, so an unresolved reference there is advisory, not a warning: {text}"
+    );
     assert!(text.contains("totally_undefined_fn"), "{text}");
 }
 
@@ -1152,11 +1155,7 @@ fn a_normal_run_is_recorded_and_then_listed_by_history() {
 }
 
 fn finding(id: &str, severity: Severity) -> Finding {
-    Finding {
-        id: id.to_string(),
-        severity,
-        message: format!("message for {id}"),
-    }
+    Finding::new(id, severity, format!("message for {id}"))
 }
 
 #[test]
@@ -1165,7 +1164,7 @@ fn markdown_caps_findings_but_always_lists_blockers() {
         .map(|i| finding(&format!("w{i}"), Severity::Warning))
         .collect();
     findings.push(finding("late-blocker", Severity::Blocker));
-    let text = findings_markdown(&findings, &[]);
+    let text = findings_markdown(&findings, &[], true);
 
     assert!(text.contains("late-blocker"), "{text}");
     assert_eq!(text.matches("- **[").count(), FINDINGS_BUDGET, "{text}");
@@ -1182,10 +1181,88 @@ fn markdown_lists_every_finding_at_or_under_the_budget() {
     let findings: Vec<Finding> = (0..FINDINGS_BUDGET)
         .map(|i| finding(&format!("w{i}"), Severity::Warning))
         .collect();
-    let text = findings_markdown(&findings, &[]);
+    let text = findings_markdown(&findings, &[], true);
     assert_eq!(text.matches("- **[").count(), FINDINGS_BUDGET);
     assert!(!text.contains("more finding"), "{text}");
-    assert_eq!(findings_markdown(&[], &[]), "");
+    assert_eq!(findings_markdown(&[], &[], true), "");
+}
+
+fn view(report: blast::BlastReport, risk: RiskLevel, findings: &[Finding]) -> String {
+    render_report_markdown(&ReportView {
+        stale_behind: None,
+        risk,
+        base: "main",
+        report: &report,
+        stack_ref: None,
+        cumulative: None,
+        lanes: &[],
+        findings,
+        waive: &[],
+        collapse: true,
+    })
+}
+
+fn report_with(impacted: usize, exported: usize, modules: usize) -> blast::BlastReport {
+    let mut r = synthetic_report(impacted);
+    r.changed_files = vec!["f.rs".to_string()];
+    r.exported_touched = (0..exported)
+        .map(|i| (format!("e{i}"), "api.rs".to_string(), 1))
+        .collect();
+    r.modules = (0..modules)
+        .map(|i| (format!("m{i}"), 1, 1, vec![format!("m{i}/a.rs")]))
+        .collect();
+    r
+}
+
+#[test]
+fn why_line_explains_critical_as_fanout_and_exported_together() {
+    let text = view(report_with(HIGH_FANOUT, 1, 0), RiskLevel::Critical, &[]);
+    assert!(text.contains("Critical needs both"), "{text}");
+}
+
+#[test]
+fn why_line_explains_high_from_fanout_alone() {
+    let text = view(report_with(HIGH_FANOUT, 0, 0), RiskLevel::High, &[]);
+    assert!(text.contains("no exported symbol was edited"), "{text}");
+}
+
+#[test]
+fn why_line_explains_high_from_exported_count_alone() {
+    let text = view(report_with(0, HIGH_EXPORTED, 0), RiskLevel::High, &[]);
+    assert!(
+        text.contains(&format!("High starts at {HIGH_EXPORTED}")),
+        "{text}"
+    );
+}
+
+#[test]
+fn why_line_explains_medium_and_low() {
+    assert!(
+        view(report_with(MEDIUM_FANOUT, 1, 0), RiskLevel::Medium, &[]).contains("Medium starts at")
+    );
+    assert!(view(report_with(1, 0, 0), RiskLevel::Low, &[]).contains("no exported symbol edited"));
+}
+
+#[test]
+fn next_steps_names_blockers_warnings_exports_tests_and_largest_modules() {
+    let mut report = report_with(HIGH_FANOUT, 1, 3);
+    report.candidate_tests = vec![("test_a".to_string(), "tests/a.rs".to_string(), 1)];
+    let findings = vec![
+        Finding::new("guardrail_modified", Severity::Blocker, "g".to_string()),
+        Finding::new("oversized-blast-radius", Severity::Warning, "o".to_string()),
+    ];
+    let text = view(report, RiskLevel::Critical, &findings);
+    assert!(text.contains("Resolve 1 blocker"), "{text}");
+    assert!(text.contains("Review 1 warning"), "{text}");
+    assert!(text.contains("weave check-contracts"), "{text}");
+    assert!(text.contains("Tests to run"), "{text}");
+    assert!(text.contains("Largest impacted modules:"), "{text}");
+}
+
+#[test]
+fn next_steps_is_silent_when_nothing_needs_doing() {
+    let text = view(synthetic_report(0), RiskLevel::Low, &[]);
+    assert!(!text.contains("### Next steps"), "{text}");
 }
 
 #[test]
@@ -1193,7 +1270,7 @@ fn blockers_beyond_the_budget_are_all_kept() {
     let findings: Vec<Finding> = (0..FINDINGS_BUDGET + 5)
         .map(|i| finding(&format!("b{i}"), Severity::Blocker))
         .collect();
-    let text = findings_markdown(&findings, &["b0".to_string()]);
+    let text = findings_markdown(&findings, &["b0".to_string()], true);
     assert_eq!(text.matches("- **[blocker]").count(), FINDINGS_BUDGET + 5);
     assert!(text.contains("_(waived)_"), "{text}");
     assert!(!text.contains("more finding"), "{text}");

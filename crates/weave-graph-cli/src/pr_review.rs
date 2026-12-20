@@ -107,6 +107,48 @@ pub(crate) struct Finding {
     pub(crate) id: String,
     pub(crate) severity: Severity,
     pub(crate) message: String,
+    /// Names the message summarises (unresolved references in one file).
+    /// Markdown shows the first few; JSON carries all of them.
+    pub(crate) items: Vec<String>,
+}
+
+impl Finding {
+    pub(crate) fn new(id: impl Into<String>, severity: Severity, message: String) -> Self {
+        Self {
+            id: id.into(),
+            severity,
+            message,
+            items: Vec::new(),
+        }
+    }
+
+    /// Where a finding sits in a report: the rule that raised it. Blockers
+    /// still come first; within a severity, this decides the order.
+    fn rule_rank(&self) -> u8 {
+        const RULES: [&str; 6] = [
+            "guardrail_modified",
+            "contract:",
+            "policy:",
+            "hygiene-",
+            "oversized-blast-radius",
+            "phantom:",
+        ];
+        RULES
+            .iter()
+            .position(|rule| self.id.starts_with(rule))
+            .map_or(RULES.len() as u8, |rank| rank as u8)
+    }
+}
+
+/// Severity, then rule, then id: the same findings always print in the
+/// same order, with the ones that need a decision at the top.
+fn sort_findings(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| {
+        a.severity
+            .cmp(&b.severity)
+            .then(a.rule_rank().cmp(&b.rule_rank()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 }
 
 /// Oversized-PR advisory (pattern #1, small/stacked PRs) — `warning`,
@@ -115,14 +157,14 @@ fn oversized_blast_finding(report: &blast::BlastReport) -> Option<Finding> {
     if report.impacted.len() < HIGH_FANOUT {
         return None;
     }
-    Some(Finding {
-        id: "oversized-blast-radius".to_string(),
-        severity: Severity::Warning,
-        message: format!(
+    Some(Finding::new(
+        "oversized-blast-radius",
+        Severity::Warning,
+        format!(
             "blast radius is unusually large ({} symbols) — consider splitting this PR",
             report.impacted.len()
         ),
-    })
+    ))
 }
 
 /// An agent blocked by a rule has a one-line escape hatch — edit the file
@@ -144,14 +186,14 @@ fn guardrail_modified_finding(changed_files: &[String]) -> Option<Finding> {
     if touched.is_empty() {
         return None;
     }
-    Some(Finding {
-        id: "guardrail_modified".to_string(),
-        severity: Severity::Blocker,
-        message: format!(
+    Some(Finding::new(
+        "guardrail_modified",
+        Severity::Blocker,
+        format!(
             "this PR edits a rule-declaring file ({}) — verify the edit isn't weakening a guardrail, not just the code it protects",
             touched.join(", ")
         ),
-    })
+    ))
 }
 
 /// Contract divergence findings — federation-only (`weave check-contracts`
@@ -202,16 +244,16 @@ fn contract_findings(
         if changed == 0 {
             continue;
         }
-        findings.push(Finding {
-            id: format!("contract:{provider_label}"),
-            severity: Severity::Blocker,
-            message: format!(
+        findings.push(Finding::new(
+            format!("contract:{provider_label}"),
+            Severity::Blocker,
+            format!(
                 "public contract diverged from '{provider_label}': {} added, {} removed, {} changed",
                 diff.added.len(),
                 diff.removed.len(),
                 diff.changed.len()
             ),
-        });
+        ));
     }
     Ok(findings)
 }
@@ -237,30 +279,50 @@ fn policy_findings(
     let violations = weave_graph_core::policy::lint_scoped(&nodes, &edges, &rules, &[]);
     Ok(violations
         .iter()
-        .map(|v| Finding {
-            id: format!("policy:{}", crate::policy::rule_id(v)),
-            severity: Severity::Blocker,
-            message: format!("policy violation: {} -> {} ({})", v.from, v.to, v.kind),
+        .map(|v| {
+            Finding::new(
+                format!("policy:{}", crate::policy::rule_id(v)),
+                Severity::Blocker,
+                format!("policy violation: {} -> {} ({})", v.from, v.to, v.kind),
+            )
         })
         .collect())
 }
 
-/// Phantom-symbol findings (`weave verify`'s own check), scoped to the
-/// PR's changed files only — reuses `verify::phantom_symbols` directly,
-/// no re-derivation of the unresolved-reference scan.
+/// Unresolved references in the PR's changed files, one finding per file
+/// (`weave verify`'s own check, so the two never disagree). A file in a
+/// language whose build rejects undefined names is `info`: there the
+/// resolver failed to follow a call, nothing is missing.
 #[cfg(feature = "federation")]
 fn verify_findings(
     storage: &weave_graph_store_sqlite::SqliteStorage,
     changed_files: &[String],
 ) -> Result<Vec<Finding>, Box<dyn std::error::Error>> {
-    Ok(crate::verify::phantom_symbols(storage, changed_files)?
-        .into_iter()
-        .map(|f| Finding {
-            id: format!("phantom:{}:{}", f.file, f.message),
-            severity: Severity::Warning,
-            message: format!("{}: {}", f.file, f.message),
-        })
-        .collect())
+    let mut findings = Vec::new();
+    for file in changed_files {
+        let mut names = crate::verify::unresolved_names(storage, file)?;
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            continue;
+        }
+        let severity = if crate::verify::compiler_checked(file) {
+            Severity::Info
+        } else {
+            Severity::Warning
+        };
+        let mut finding = Finding::new(
+            format!("phantom:{file}"),
+            severity,
+            format!(
+                "{file}: {} unresolved",
+                blast::plural(names.len(), "reference")
+            ),
+        );
+        finding.items = names;
+        findings.push(finding);
+    }
+    Ok(findings)
 }
 
 /// `--stack-base <ref>`, or `--stack-base auto` to detect it: the nearest
@@ -305,43 +367,6 @@ fn risk_header(risk: RiskLevel, report: &blast::BlastReport) -> String {
             "s"
         },
     )
-}
-
-/// Findings listed in markdown before "and N more". Blockers are always
-/// listed; JSON output keeps every finding.
-const FINDINGS_BUDGET: usize = 50;
-
-fn findings_markdown(findings: &[Finding], waived: &[String]) -> String {
-    if findings.is_empty() {
-        return String::new();
-    }
-    let (blockers, rest): (Vec<&Finding>, Vec<&Finding>) = findings
-        .iter()
-        .partition(|f| f.severity == Severity::Blocker);
-    let room = FINDINGS_BUDGET.saturating_sub(blockers.len());
-    let omitted = rest.len().saturating_sub(room);
-    let mut out = String::from("### Findings\n\n");
-    for f in blockers.into_iter().chain(rest.into_iter().take(room)) {
-        let mark = if waived.contains(&f.id) {
-            " _(waived)_"
-        } else {
-            ""
-        };
-        out.push_str(&format!(
-            "- **[{}]** {}{} (`{}`)\n",
-            f.severity.as_str(),
-            f.message,
-            mark,
-            f.id
-        ));
-    }
-    if omitted > 0 {
-        out.push_str(&format!(
-            "- _...and {omitted} more finding(s), none of them blockers; `--format json` lists all._\n"
-        ));
-    }
-    out.push('\n');
-    out
 }
 
 /// Empty once there's no `--stack-base` (the common case, unchanged
@@ -526,32 +551,6 @@ fn lanes_markdown(lane_reports: &[(String, blast::BlastReport, RiskLevel)]) -> S
     out
 }
 
-/// Shared by `--format md` and `--format html` (the latter just escapes
-/// and wraps this exact text) — one place building the report body so the
-/// two formats can never drift apart on content, only presentation.
-#[expect(clippy::too_many_arguments)]
-fn render_report_markdown(
-    stale_behind: Option<usize>,
-    risk: RiskLevel,
-    base: &str,
-    report: &blast::BlastReport,
-    resolved_stack_base: Option<&str>,
-    cumulative: Option<&blast::BlastReport>,
-    lane_reports: &[(String, blast::BlastReport, RiskLevel)],
-    findings: &[Finding],
-    waive: &[String],
-) -> String {
-    format!(
-        "## Weave PR Review\n\n{}{}{}{}{}{}",
-        stale_base_markdown(stale_behind, base),
-        risk_header(risk, report),
-        stack_markdown(resolved_stack_base, base, cumulative),
-        lanes_markdown(lane_reports),
-        findings_markdown(findings, waive),
-        blast::render_markdown(report),
-    )
-}
-
 #[cfg(any(not(feature = "hygiene"), test))]
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn cmd_pr_review(
@@ -700,6 +699,7 @@ fn cmd_pr_review_inner(
     }
     #[cfg(not(feature = "hygiene"))]
     let _ = hygiene;
+    sort_findings(&mut findings);
 
     let stale_behind = stale_base_commits_behind(root, check_remote, base);
 
@@ -721,6 +721,18 @@ fn cmd_pr_review_inner(
     };
     let should_fail = fail_on_severity.is_some_and(remaining_at_or_above);
 
+    let view = |collapse: bool| ReportView {
+        stale_behind,
+        risk,
+        base,
+        report: &report,
+        stack_ref: resolved_stack_base.as_deref(),
+        cumulative: cumulative.as_ref(),
+        lanes: &lane_reports,
+        findings: &findings,
+        waive,
+        collapse,
+    };
     let text = match format {
         "json" => {
             let mut value = blast::report_to_json(&report);
@@ -735,13 +747,19 @@ fn cmd_pr_review_inner(
                         findings
                             .iter()
                             .map(|f| {
-                                serde_json::json!({
+                                let mut value = serde_json::json!({
                                     "id": f.id,
                                     "severity": f.severity.as_str(),
                                     "annotation_level": f.severity.annotation_level(),
                                     "message": f.message,
                                     "waived": waive.contains(&f.id),
-                                })
+                                });
+                                if !f.items.is_empty()
+                                    && let Some(obj) = value.as_object_mut()
+                                {
+                                    obj.insert("items".to_string(), serde_json::json!(f.items));
+                                }
+                                value
                             })
                             .collect(),
                     ),
@@ -791,31 +809,8 @@ fn cmd_pr_review_inner(
             }
             serde_json::to_string_pretty(&value)?
         }
-        "md" | "markdown" => render_report_markdown(
-            stale_behind,
-            risk,
-            base,
-            &report,
-            resolved_stack_base.as_deref(),
-            cumulative.as_ref(),
-            &lane_reports,
-            &findings,
-            waive,
-        ),
-        "html" => render_html(
-            risk,
-            &render_report_markdown(
-                stale_behind,
-                risk,
-                base,
-                &report,
-                resolved_stack_base.as_deref(),
-                cumulative.as_ref(),
-                &lane_reports,
-                &findings,
-                waive,
-            ),
-        ),
+        "md" | "markdown" => render_report_markdown(&view(true)),
+        "html" => render_html(risk, &render_report_markdown(&view(false))),
         other => {
             return Err(format!("unknown format `{other}` (expected md, json, or html)").into());
         }
@@ -873,20 +868,25 @@ fn collect_hygiene_findings(
             } else {
                 Severity::Warning
             };
-            out.push(Finding {
-                id: format!("hygiene-{}-{}-{}", sq.kind.as_str(), rel, sq.line),
+            out.push(Finding::new(
+                format!("hygiene-{}-{}-{}", sq.kind.as_str(), rel, sq.line),
                 severity,
-                message: format!(
+                format!(
                     "[{:.2} {}] in `{sym}` ({rel}:L{})",
                     sq.probability,
                     sq.kind.as_str(),
                     sq.line
                 ),
-            });
+            ));
         }
     }
     Ok(out)
 }
+
+mod render;
+#[cfg(test)]
+use render::{FINDINGS_BUDGET, findings_markdown};
+use render::{ReportView, render_report_markdown};
 
 #[cfg(test)]
 mod tests;
