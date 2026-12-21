@@ -8,7 +8,7 @@ Implementation work and approved direction live in [impl.md](impl.md) and
 [plan.md](plan.md).
 Do not turn proposed performance targets into measured results.
 
-Release **`v1.0.1`** is published on GitHub Releases with all 12 cross-platform artifacts and `SHA256SUMS.txt`. Remaining `Partial` or `Deferred` items below track optional future enhancements (`O(delta)` incremental snapshot staging, learned BGE embedding model integration, and simulated NFS/SMB end-to-end tests).
+Release **`v1.0.2`** is published on GitHub Releases with all 12 cross-platform artifacts, `SHA256SUMS.txt`, signed build provenance, and a Sigstore `cosign` signature per archive (`v1.0.1` is the prior release, also still published). Remaining `Partial` or `Deferred` items below track optional future enhancements (`O(delta)` incremental snapshot staging, learned BGE embedding model integration, and simulated NFS/SMB end-to-end tests).
 
 ## Release-blocking and performance gaps
 

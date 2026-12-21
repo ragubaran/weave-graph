@@ -1,17 +1,17 @@
 # Getting Started
 
-## Install (`v1.0.1`)
+## Install (`v1.0.2`)
 
-Prebuilt `v1.0.1` binaries (`weave` and `weave-custom`) are published on **[GitHub Releases](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)** for Linux (`x86_64` GNU/MUSL, `aarch64` MUSL), macOS (Apple Silicon & Intel), and Windows (`x86_64` MSVC). For full checksum verification instructions, see [Verify `v1.0.1` Release Archives](install-1.0.1-testing.md).
+Prebuilt `v1.0.2` binaries (`weave` and `weave-custom`) are published on **[GitHub Releases](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2)** for Linux (`x86_64` GNU/MUSL, `aarch64` MUSL), macOS (Apple Silicon & Intel), and Windows (`x86_64` MSVC), with signed build provenance and a Sigstore signature per archive. For full checksum verification instructions, see [Verify `v1.0.2` Release Archives](install-1.0.2-testing.md) (`v1.0.1` steps: [install-1.0.1-testing.md](install-1.0.1-testing.md)).
 
 ### 1. Prebuilt GitHub Release Archive
 
 ```bash
 # macOS (Apple Silicon)
-curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin weave
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.2/weave-v1.0.2-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin weave
 
 # Linux (x86_64 GNU)
-curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-v1.0.1-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin weave
+curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.2/weave-v1.0.2-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin weave
 ```
 
 ### 2. Cargo (from Git)

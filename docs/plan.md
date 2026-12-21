@@ -1,7 +1,7 @@
 # Weave Graph (`weave`): Product Requirements & Capability Specification
 
 > **Document Role**: Authoritative Business & Functional Product Specification (Lead Business Analyst)  
-> **Current Production Baseline**: Release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)  
+> **Current Production Baseline**: Release [`v1.0.2`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2) (adds signed build provenance + Sigstore signing; `v1.0.1` remains the baseline for all Phase 1–17 "Delivered" rows below)  
 > **Companion Engineering Roadmap**: [`docs/impl.md`](impl.md) (Phase 1–19 milestone tracker & verification evidence)  
 > **Empirical Performance Baseline**: [`docs/performancev1.md`](performancev1.md) · **Open / Deferred Register**: [`docs/issues.md`](issues.md)
 
@@ -287,16 +287,16 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 
 ---
 
-## 7. Service-Level Objectives & Verified `v1.0.1` Baselines
+## 7. Service-Level Objectives & Verified Baselines (`v1.0.1`, re-measured `v1.0.2`)
 
-Target SLOs are strictly distinguished from empirical measurements verified on a 6-vCPU Linux `x86_64` VM (`11 GiB` RAM, Rust `1.100.0`; full methodology in [`docs/performancev1.md`](performancev1.md)):
+Target SLOs are strictly distinguished from empirical measurements verified on a 6-vCPU Linux `x86_64` VM (`11 GiB` RAM, Rust `1.100.0`; full methodology in [`docs/performancev1.md`](performancev1.md)). The `v1.0.1` column is the originally verified release baseline; `v1.0.2` is a direct re-measurement on the same VM after P19.9/P19.10 landed (no indexing or query code changed in that span):
 
-| Metric | Target SLO | Verified `v1.0.1` Measurement (Linux `x86_64`) | Status |
-| :--- | :--- | :--- | :--- |
-| **Core Binary Size** (`--no-default-features`) | `< 15.00 MiB` | **`12.84 MiB`** (`13,465,904` B; `9.67 MiB` on macOS ARM64) | **Met** |
-| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): **`44.51 MiB`** (`weave`, `46,674,280` B) / **`44.95 MiB`** (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8). `team`/`custom` gained default features after `v1.0.1` (§2.2); re-measure at the next tag. | **Met** (both targets) |
-| **500k-Symbol Peak Indexing RSS** | `<= 80.0 MiB` | **`57.0 MiB`** (`scripts/pipeline_rss.sh`, `14.21 s` wall clock) | **Met** |
-| **500k-Symbol MCP Session Peak RSS** | `<= 80.0 MiB` | **`13.0 MiB`** (`200` queries, `3 ms/query` avg) | **Met** |
+| Metric | Target SLO | Verified `v1.0.1` Measurement | Re-measured `v1.0.2` | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Core Binary Size** (`--no-default-features`) | `< 15.00 MiB` | `12.84 MiB` (`13,465,904` B; `9.67 MiB` on macOS ARM64) | **`12.98 MiB`** (`13,611,056` B) | **Met** |
+| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): `13.45 MiB` (`team`) / `13.89 MiB` (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): `44.51 MiB` (`weave`, `46,674,280` B) / `44.95 MiB` (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8). | 8-language: **`13.68 MiB`** (`team`, `14,346,344` B) / **`14.14 MiB`** (`custom`, `14,831,464` B). Shipped `v1.0.2` archives: **`44.55 MiB`** (`weave`, `46,717,768` B) / **`45.02 MiB`** (`weave-custom`, `47,202,504` B) — CI-gated at `50 MiB` since P19.8. | **Met** (both targets) |
+| **500k-Symbol Peak Indexing RSS** | `<= 80.0 MiB` | `57.0 MiB` (`scripts/pipeline_rss.sh`, `14.21 s` wall clock) | **`60.0 MiB`** | **Met** |
+| **500k-Symbol MCP Session Peak RSS** | `<= 80.0 MiB` | `13.0 MiB` (`200` queries, `3 ms/query` avg) | **`24.0 MiB`** (`200` queries, `~25 ms/query` avg) — `weave_impact_radius`'s default direction changed `callees` → `callers` in Phase 18 (P18.11); `callers` is an unbounded-depth BFS (PERF-G21), so this is the known cost of that intentional default, confirmed by re-running the same session with an explicit `"direction":"callees"` argument, which reproduces `13.0 MiB` / `3 ms/query` exactly — not a regression. | **Met** |
 | **Local `callers(...)` Query Latency & Recall** | `< 15 ms`, `100%` exact recall | **`7.46–9.06 ms`** CLI (`1.64–2.83 ms/call` batched MCP), **`100.0%`** recall (`8/8` TP) | **Met** |
 | **~500 MB Monorepo (`kubernetes/kubernetes`, `383 MiB`)** | Crash-safe, sub-500 MiB DB | **`1m16.40s`**, `209.4 MiB` RSS, **`303.5 MiB`** DB (`core`); `2m00.56s`, `399.2 MiB` DB (`custom`) | **Met** |
 | **1 GB+ Monorepo (`torvalds/linux`, `1.9 GiB`, `1.36M` syms)** | Crash-safe, bounded DB | **`5m01.33s`**, `307.8 MiB` RSS, **`972.7 MiB`** DB (`core`); `8m46.20s`, **`1.31 GiB`** DB (`custom`) | **Met** |

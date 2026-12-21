@@ -345,9 +345,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Weave (Enterprise Custom Profile v1.0.1)
+      - name: Install Weave (Enterprise Custom Profile v1.0.2)
         run: |
-          curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.1/weave-custom-v1.0.1-x86_64-unknown-linux-gnu.tar.gz \
+          curl -fsSL https://github.com/ragubaran/weave-graph/releases/download/v1.0.2/weave-custom-v1.0.2-x86_64-unknown-linux-gnu.tar.gz \
             | tar -xz -C /usr/local/bin weave
 
       - name: Restore Index Cache

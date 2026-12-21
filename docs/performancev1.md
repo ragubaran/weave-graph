@@ -902,3 +902,36 @@ Every `#[cfg(feature = "lang-extended")]` on a real grammar's enum variant, `fro
 Verified past the usual gate: besides `cargo build --workspace` (default), `--no-default-features` and `--features custom,hygiene` plus `cargo test --workspace` (234/234) and `--features custom,hygiene` (525/525, unchanged counts — purely additive, zero regression) and clippy clean on both, every one of the 21 new features was built standalone (`cargo build -p weave-graph-parse --no-default-features --features lang-x`) to confirm each actually compiles alone — this caught two real bugs before they shipped: `contract.rs`'s wildcard was missing `lang-elixir` (Erlang/Nix ride it but have no rule of their own, so `--features lang-elixir` alone hit a non-exhaustive match), and `weave-graph-cli`'s own `lang-extended` didn't aggregate its own new per-language features at all, so `verify.rs`'s `language_name` wildcard (which checks this crate's own feature names) failed to compile even under the full default build — caught by the ordinary `cargo build --workspace` regression check, not a partial-feature spot check.
 
 Measured end-to-end benefit: a release build (`cargo build --release -p weave-graph-cli`) with every language enabled (today's default) is 45,978,032 bytes (43.85 MiB); the same build with the six heaviest languages (`lang-csharp`, `lang-scala`, `lang-haskell`, `lang-swift`, `lang-kotlin`, `lang-sql`) left out — `--no-default-features --features lang-bash,lang-css,lang-dart,lang-elixir,lang-html,lang-json,lang-lua,lang-php,lang-powershell,lang-properties,lang-r,lang-ruby,lang-toml,lang-yaml,lang-zig` — is 23,367,344 bytes (22.29 MiB): 21.56 MiB smaller, matching the §11 estimate (21.46 MiB) closely. The trimmed binary was smoke-tested indexing a real `.py` and `.yaml` file side by side (`weave index` → 2 files, 5 symbols, 0 edges), confirming the remaining languages still parse correctly together.
+
+## 13. `v1.0.2` Release Re-Measurement (2026-12-21)
+
+P19.10 (signed build provenance + Sigstore signing) and the `release/<tag>` branch-creation fix are CI/release-pipeline-only changes — no indexing, query, or MCP code changed between `v1.0.1` and `v1.0.2`. Re-measured on the same remote VM (`6 vCPUs`, `11 GiB` RAM) used for every prior number in this document, after rebuilding against the real `v1.0.2` tag.
+
+### 13.1 Binary Sizes (Linux `x86_64`, stripped release build)
+
+| Build | `v1.0.1` | `v1.0.2` | Delta |
+| :--- | ---: | ---: | ---: |
+| `weave-core` (`--no-default-features`) | `13,386,032` B (`12.77 MiB`) | `13,611,056` B (`12.98 MiB`) | `+0.21 MiB` |
+| `weave` (`--no-default-features --features team`) | `14,291,368` B (`13.63 MiB`) | `14,346,344` B (`13.68 MiB`) | `+0.05 MiB` |
+| `weave-custom` (`--no-default-features --features custom`) | `14,759,656` B (`14.08 MiB`) | `14,831,464` B (`14.14 MiB`) | `+0.06 MiB` |
+| `weave` (published, Cargo defaults on) | `46,674,280` B (`44.51 MiB`) | `46,717,768` B (`44.55 MiB`) | `+0.04 MiB` |
+| `weave-custom` (published, Cargo defaults on) | `47,135,176` B (`44.95 MiB`) | `47,202,504` B (`45.02 MiB`) | `+0.07 MiB` |
+
+Every delta is positive, small (`+0.09%` to `+1.68%`), and well inside the `< 15 MiB` core / `< 50 MiB` extended CI-gated budgets (P19.8). The growth is consistent with modest new code added since the `v1.0.1` tag (the `weave_imports` MCP tool, P19.9's per-language feature split) rather than anything introduced by P19.10 itself, which touched only `.github/workflows/release.yml`.
+
+### 13.2 500k-Symbol Pipeline & MCP Session (`scripts/pipeline_rss.sh`, `weave-core` build)
+
+| Measurement | `v1.0.1` | `v1.0.2` (two runs) |
+| :--- | ---: | ---: |
+| Pipeline peak RSS (`500,000` symbols, `14.21 s`) | `57.0 MiB` | `60 MiB`, `60 MiB` |
+| MCP session peak RSS (`200` queries) | `13.0 MiB` | `24 MiB`, `24 MiB` |
+| MCP session avg query latency | `3 ms` | `~24 ms`, `~25 ms` |
+
+The MCP session numbers moved because `scripts/pipeline_rss.sh` calls `weave_impact_radius` with no explicit `direction` argument, so it exercises the tool's *current* default — changed from `callees` to `callers` in Phase 18 (P18.11) to match `weave blast`'s semantics. `callers` is an unbounded-depth, one-SQL-round-trip-per-node BFS (already documented as PERF-G21), while `callees`/`impact` is a fixed-cost CSR rebuild per call. This was confirmed, not assumed: re-running the identical 200-query session against the same freshly built 500k-symbol database with an explicit `"direction"` argument gives:
+
+| `direction` | Total wall time (200 queries) | Avg query latency |
+| :--- | ---: | ---: |
+| `callers` (current default) | `5,103 ms` | `~25 ms` |
+| `callees` (`v1.0.1`'s former default) | `681 ms` | `~3 ms` |
+
+`callees` reproduces the `v1.0.1`-documented `3 ms`/query figure exactly. The `v1.0.2` pipeline/MCP RSS and latency increase is therefore fully explained by the already-shipped, deliberate P18.11 default-direction change and the already-documented PERF-G21 cost difference — not a new regression in either code path.
