@@ -11,7 +11,7 @@ use candle_core::{Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config as BertConfig, DTYPE};
 use sha2::{Digest, Sha256};
-use tokenizers::EncodeOptions;
+use tokenizers::{EncodeOptions, TruncationParams};
 
 use weave_graph_core::embedding::{EmbeddingError, EmbeddingProvider};
 
@@ -33,6 +33,7 @@ pub struct BgeEmbeddingProvider {
     tokenizer: tokenizers::Tokenizer,
     device: Device,
     fingerprint: String,
+    max_position_embeddings: usize,
 }
 
 impl std::fmt::Debug for BgeEmbeddingProvider {
@@ -72,6 +73,7 @@ impl BgeEmbeddingProvider {
             VarBuilder::from_mmaped_safetensors(&[model_path.to_path_buf()], DTYPE, &device)
         }
         .map_err(|e| provider_err("loading model.safetensors", e))?;
+        let max_position_embeddings = config.max_position_embeddings;
         let model =
             BertModel::load(vb, &config).map_err(|e| provider_err("loading BERT weights", e))?;
         Ok(Self {
@@ -79,6 +81,7 @@ impl BgeEmbeddingProvider {
             tokenizer,
             device,
             fingerprint,
+            max_position_embeddings,
         })
     }
 }
@@ -88,7 +91,16 @@ impl EmbeddingProvider for BgeEmbeddingProvider {
         if text.trim().is_empty() {
             return Err(EmbeddingError::Empty);
         }
-        let opts = EncodeOptions::default().without_padding();
+        // A chunk longer than the model's own position-embedding table
+        // (512 for BGE) makes the forward pass index out of bounds, not
+        // merely lose context — truncate to what the model can place.
+        // `TruncationParams` is `#[non_exhaustive]`, so build the default
+        // then set the one field that differs from it.
+        let mut truncation = TruncationParams::default();
+        truncation.max_length = self.max_position_embeddings;
+        let opts = EncodeOptions::default()
+            .without_padding()
+            .with_truncation(truncation);
         let encodings = self
             .tokenizer
             .encode(text, &opts)

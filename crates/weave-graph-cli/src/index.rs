@@ -632,7 +632,7 @@ fn stream_vector_chunks(
 /// `MockEmbeddingProvider` opt-in. See `config::read_vector_provider` /
 /// `read_vector_allow_mock`.
 #[cfg(feature = "vector")]
-fn build_embedder(
+pub(crate) fn build_embedder(
     config_path: &Path,
 ) -> Result<Option<Box<dyn weave_graph_core::embedding::EmbeddingProvider>>, StorageError> {
     match crate::config::read_vector_provider(config_path).as_deref() {

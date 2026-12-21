@@ -92,23 +92,37 @@ pub(crate) fn cmd_search(
     Ok(())
 }
 
-/// Experimental vector path using deterministic mock embeddings.
-/// The explicit label prevents benchmark scaffolding from being mistaken
-/// for a production semantic model.
 #[cfg(feature = "vector")]
 const OVERSAMPLE: usize = 4;
 
+/// Uses whatever `[vector]` provider the repo was actually indexed with
+/// (`index::build_embedder`'s `bge` / mock-opt-in / unconfigured choice)
+/// — a different provider than the index was built under fails
+/// `vector.rs`'s fingerprint check outright.
 #[cfg(feature = "vector")]
 pub(crate) fn run_semantic(
+    root: &Path,
     storage: &SqliteStorage,
     query: &str,
     limit: usize,
     visible: Option<&dyn Fn(&Node) -> bool>,
 ) -> Result<Vec<Node>, StorageError> {
-    let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
+    let config_path = root.join(".weave").join("config.toml");
+    let Some(embedder) = crate::index::build_embedder(&config_path)? else {
+        return Err(StorageError::Backend(
+            "semantic search needs [vector] allow_mock = true or provider set in \
+             .weave/config.toml (see `weave index` docs)"
+                .to_string(),
+        ));
+    };
     let candidate_limit = bounded_limit(limit.saturating_mul(OVERSAMPLE));
-    let vector_ids =
-        storage.search_vector(&embedder, query, candidate_limit, OVERSAMPLE, visible)?;
+    let vector_ids = storage.search_vector(
+        embedder.as_ref(),
+        query,
+        candidate_limit,
+        OVERSAMPLE,
+        visible,
+    )?;
     let lexical_ids: Vec<_> = run(storage, query, candidate_limit, visible)?
         .into_iter()
         .map(|node| node.id)
@@ -144,7 +158,7 @@ pub(crate) fn cmd_search_semantic(
     #[cfg(not(feature = "rbac"))]
     let (visible, _) = (None::<&dyn Fn(&Node) -> bool>, as_subject);
 
-    let nodes = run_semantic(&storage, query, limit, visible)?;
+    let nodes = run_semantic(root, &storage, query, limit, visible)?;
     if nodes.is_empty() {
         println!("No visible semantic matches for \"{query}\".");
         return Ok(());

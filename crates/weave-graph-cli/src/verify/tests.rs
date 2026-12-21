@@ -664,7 +664,7 @@ fn stale_submodule_references_reports_a_removed_and_a_changed_imported_symbol() 
 #[test]
 fn detects_core_and_extended_languages_across_target_files() {
     let dir = init_repo();
-    let mut files = vec![
+    let files = vec![
         write_source(dir.path(), "a", "pub fn a() {}\n"),
         {
             let p = dir.path().join("b.py");

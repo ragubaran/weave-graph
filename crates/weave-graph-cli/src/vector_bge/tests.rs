@@ -128,3 +128,15 @@ fn render_doctor_reports_targets_and_verdict() {
     assert!(report.contains("nDCG@"));
     assert!(report.ends_with("→ PASS"));
 }
+
+// ponytail: the fixed 10-snippet corpus has near-zero vocabulary overlap
+// between unrelated topics, so even a non-semantic hash provider trivially
+// separates them (recall@3=1.00, ndcg@3=0.938 measured) — this gate proves
+// embeddings separate maximally-distinct topics, not genuine semantic
+// understanding; a harder corpus (synonyms/paraphrases) would close that gap.
+#[test]
+fn mock_fnv_hash_embeddings_also_pass_the_held_out_gate() {
+    let provider = weave_graph_core::embedding::MockEmbeddingProvider::new();
+    let outcome = run_doctor(&provider).unwrap();
+    assert!(outcome.pass());
+}

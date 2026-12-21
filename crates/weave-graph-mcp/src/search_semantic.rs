@@ -31,6 +31,10 @@ pub fn weave_search_semantic(
     args: SemanticSearchArgs<'_>,
     visible: Option<&dyn Fn(&Node) -> bool>,
 ) -> Result<Vec<SemanticHit>, String> {
+    // ponytail: always mock, unlike `search::run_semantic`'s config-driven
+    // pick — this crate has no repo-root/config access of its own.
+    // Querying a real `provider = "bge"` index this way fails the
+    // fingerprint check in `vector.rs`; thread a real provider in instead.
     let embedder = MockEmbeddingProvider::new();
     let limit = args.limit.min(MAX_SEARCH_LIMIT);
     let candidate_limit = limit.saturating_mul(OVERSAMPLE).max(limit);
