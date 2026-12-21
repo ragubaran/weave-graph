@@ -18,7 +18,7 @@
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `P5.1–P5.2` | `slm` (generative worker) | Explicit-only local Q&A worker & RBAC prompt guard (builds on M2.4 router); vision ingestion deferred | ⏸️ **Held** (Product Decision) |
 | **Phase 6** | CLI Turso Backend Selector | `P6.1` | `turso` (library-only today) | CLI backend selector deferred pending libSQL write parity and dual-`sqlite3.c` symbol isolation | ⏸️ **Held** (Product Decision) |
 | **Phase 7** | Search Precision & Storage Tuning | `M7.1–M7.11` | Standard, Custom (`fts`) | Contentless-delete FTS5 (`content=''`, `contentless_delete=1`), fuzzy resolver, WAL checkpoint valve, grep fallback | ✅ **Done** (`v1.0.1`) |
-| **Phase 8** | Learned Semantic Embeddings (`bge-small-en-v1.5`) | `P8.1` | `vector` (learned provider) | Offline checksummed BGE provider, generation fingerprint, and held-out code Recall@k gate | ⏸️ **Held** (Product Decision) |
+| **Phase 8** | Learned Semantic Embeddings (`bge-small-en-v1.5`) | `P8.1` | `vector-bge` (learned provider) | Offline checksummed BGE provider + CLI shipped and verified against real weights; held-out code `Recall@k`/`nDCG` gate still open | ⏸️ **Held** (Product Decision) |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `P9.1–P9.5` | `custom` (`federation`, `policy-lint`, `rbac`) | Tri-state `weave verify` & `weave_verify`, `.gitmodules` boundary contracts, `.weave/contracts.yml` | ✅ **Done** (`v1.0.1`) |
 | **Phase 10** | Agent Context Efficiency & SCIP Precision Import | `P10.1–P10.9` | Standard, Custom (`fts`; `framework-routes` add-on) | Cgroup v2 budget, `weave_explore`, `weave_check_freshness`, `weave_find_all`, provenance, `weave import-scip` | ✅ **Done** (`v1.0.1`) |
 | **Phase 11** | Consolidated Risk-Scored PR Review | `P11.1–P11.11` | `pr-review` (in `weave-custom`) | `weave pr-review` risk header, waivers, stacked branches, multi-lane, JSON/HTML, remote check, SQLite history | ✅ **Done** (`v1.0.1`) |
@@ -232,7 +232,11 @@
 
 ## 8. Phase 8: Learned Semantic Embeddings (`BAAI/bge-small-en-v1.5`) ⏸️ Held
 
-- [ ] **P8.1 — Production BGE Embedding Provider (`vector`)**: Held by product decision. Quantized `sqlite-vec` storage, generation metadata tables, and RBAC-filtered RRF (`M3.7`, `P4-F`) are complete; shipping neural semantic search awaits an approved offline model distribution spike, full tokenizer/pooling/quantization fingerprint, and held-out code `Recall@k` / `nDCG` quality gate.
+Quantized `sqlite-vec` storage, generation metadata tables, and RBAC-filtered RRF (`M3.7`, `P4-F`) were already complete going into this phase. The remaining production hold criterion — a held-out code `Recall@k` / `nDCG` quality gate — is the one item left unchecked below.
+
+- [x] **P8.1a — Offline BGE Embedding Provider (`vector-bge`)**: `BgeEmbeddingProvider` (`candle` BERT, `[CLS]`-pooled, L2-normalized, 384-dim, matching `vector`'s existing dimension) loads real `config.json`/`tokenizer.json`/`model.safetensors`. `fingerprint()` is a real computed sha256 of the loaded model file plus model id and dimension count — `vector.rs`'s existing `validate_model_id` rejects a query against an index built under a different model. Verified end-to-end (real forward pass, correct 384-dim L2-normalized output, and a real relative-similarity check) against the real published `BAAI/bge-small-en-v1.5` weights.
+- [x] **P8.1b — Checksum-Verified Model Distribution (`weave vector pull-bge-model` / `weave vector status`)**: Downloads each asset into a securely-created, unpredictable temp file in the destination's own directory (no `/tmp` fallback, no symlink-followable fixed path) and verifies the caller-supplied sha256 before installing; no "known good" checksum is hardcoded in the binary — the caller supplies the publisher's digest every time, same discipline as `slm::pull_model`.
+- [ ] **P8.1c — Held-Out Code `Recall@k` / `nDCG` Quality Gate**: Not yet built. This is the one remaining hold criterion before Phase 8's "Held by Product Decision" status can be lifted.
 
 ---
 
