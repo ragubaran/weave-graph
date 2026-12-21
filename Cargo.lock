@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "blake3",
  "criterion 0.8.2",
@@ -2894,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-hub"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-mcp"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "flate2",
  "serde",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-parse"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "criterion 0.8.2",
  "pulldown-cmark",
@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-python"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "pyo3",
  "tempfile",
@@ -2978,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-store-sqlite"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "criterion 0.8.2",
  "libc",
@@ -2990,7 +2990,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-store-turso"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "criterion 0.5.1",
  "futures",
@@ -3002,7 +3002,7 @@ dependencies = [
 
 [[package]]
 name = "weave-graph-wasm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde_json",
  "wasm-bindgen",
