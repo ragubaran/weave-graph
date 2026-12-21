@@ -9,6 +9,11 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use weave_graph_core::embedding::EmbeddingProvider;
 use weave_graph_core::{Node, NodeId, StorageError};
 
+#[cfg(feature = "vector-bge")]
+mod bge;
+#[cfg(feature = "vector-bge")]
+pub use bge::BgeEmbeddingProvider;
+
 /// Fixed to match `MockEmbeddingProvider`'s default — `vec0`'s column
 /// dimension is baked into `CREATE VIRTUAL TABLE`, so a different
 /// embedding width needs a schema change, not a runtime parameter.
