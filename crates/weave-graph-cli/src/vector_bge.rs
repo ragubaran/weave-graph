@@ -29,11 +29,11 @@ pub(crate) const BGE_SMALL_EN_V1_5_ASSETS: [BgeAsset; 3] = [
     },
 ];
 
-/// `$XDG_CACHE_HOME/weave/bge/<model>/`. Unlike `slm::models_dir`, this
-/// never falls back to the world-writable shared temp directory: with no
-/// per-user cache root resolvable, pulling a model is refused outright
-/// rather than writing into `/tmp`, where another local user could plant
-/// a symlink at the predictable path first.
+/// `$XDG_CACHE_HOME/weave/bge/<model>/`. Never falls back to the
+/// world-writable shared temp directory: with no per-user cache root
+/// resolvable, pulling a model is refused outright rather than writing
+/// into `/tmp`, where another local user could plant a symlink at the
+/// predictable path first.
 pub(crate) fn bge_model_dir(model_name: &str) -> Result<PathBuf, String> {
     let base = std::env::var("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -69,31 +69,6 @@ pub(crate) fn bge_available(model_name: &str) -> bool {
     })
 }
 
-/// Creates `dir` if needed and confirms it is a real, private directory
-/// before anything is downloaded into it — not a symlink an attacker
-/// planted at this predictable cache path ahead of us (`symlink_metadata`,
-/// unlike `metadata`, does not follow a symlink to judge it). `chmod 0700`
-/// doubles as an ownership check on Unix: it fails outright if the
-/// directory already existed and we don't own it.
-fn ensure_private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let meta =
-        std::fs::symlink_metadata(dir).map_err(|e| format!("checking {}: {e}", dir.display()))?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(format!(
-            "{} is not a plain directory; refusing to use it",
-            dir.display()
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("restricting permissions on {}: {e}", dir.display()))?;
-    }
-    Ok(())
-}
-
 /// Downloads one asset via `curl` (the one subprocess use for network
 /// I/O — no HTTP client is linked into any crate, same as
 /// `slm::pull_model`) into an unpredictable, securely-created temp file in
@@ -111,7 +86,7 @@ pub(crate) fn pull_asset(url: &str, expected_sha256: &str, dest: &Path) -> Resul
     let dir = dest
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", dest.display()))?;
-    ensure_private_dir(dir)?;
+    crate::fs_safety::ensure_private_dir(dir)?;
     let temp = tempfile::Builder::new()
         .prefix(".weave-bge-")
         .tempfile_in(dir)

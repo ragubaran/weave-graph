@@ -14,6 +14,8 @@ mod docs;
 mod export;
 #[cfg(feature = "federation")]
 mod federation;
+#[cfg(any(feature = "slm", feature = "vector-bge"))]
+mod fs_safety;
 mod git;
 mod hooks;
 #[cfg(feature = "hygiene")]
@@ -1071,7 +1073,7 @@ fn slm_cmd_pull(model: &str, sha256: &str) -> Result<(), Box<dyn std::error::Err
     let spec = crate::slm::model_spec(model).ok_or_else(|| {
         format!("unknown model {model:?} — run `weave slm list` for the registry")
     })?;
-    let dest = crate::slm::model_path(spec.name);
+    let dest = crate::slm::model_path(spec.name)?;
     crate::slm::pull_model(spec, sha256, &dest)?;
     println!("✓ installed {} to {}", spec.name, dest.display());
     Ok(())
