@@ -37,15 +37,14 @@ jobs:
       - name: Resolve and Create Tag/Branch
         id: resolve_tag
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag_name }}"
             if [ "${{ inputs.create_tag }}" = "true" ]; then
-              git config user.name "github-actions[bot]"
-              git config user.email "github-actions[bot]@users.noreply.github.com"
               git tag -a "$TAG" -m "Release $TAG"
-              git branch "release/$TAG" "$TAG" || true
               git push origin "$TAG"
-              git push origin "release/$TAG" || true
             elif ! git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
               # create_tag=false with a tag that doesn't exist would publish a
               # GitHub Release with no matching git ref to check out.
@@ -55,6 +54,16 @@ jobs:
           else
             TAG="${GITHUB_REF#refs/tags/}"
           fi
+
+          # Every release gets a release/<tag> branch (a stable ref for a
+          # later hotfix against that exact shipped version). A direct
+          # `git push --tags` skips branch creation entirely, so it is done
+          # here unconditionally rather than only on manual create_tag=true.
+          if ! git ls-remote --exit-code --heads origin "release/$TAG" >/dev/null 2>&1; then
+            git branch "release/$TAG" "$TAG"
+            git push origin "release/$TAG"
+          fi
+
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------

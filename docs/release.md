@@ -377,7 +377,9 @@ automates three of the four distribution channels above:
 1. **`prepare-tag`** — resolves the release tag; on manual dispatch, either
    creates and pushes it (`create_tag: true`) or fails fast if the named tag
    doesn't already exist (prevents publishing a GitHub Release with no
-   matching git ref).
+   matching git ref). Every run then pushes a `release/<tag>` branch at that
+   tag if one doesn't already exist on `origin` — not just on manual
+   `create_tag: true`, so a plain `git push --tags` still gets one.
 2. **`pre-release-gate`** — `cargo fmt --check`, `clippy -D warnings`, full
    workspace test suite, and `cargo llvm-cov --fail-under-lines 90` (§1's
    invariants), gating every job below it. A tag push does not trigger
@@ -443,7 +445,7 @@ To release version `1.0.1` on the maturity target date, **10 October 2026**
    git push origin main --tags
    ```
 5. **Monitor CI/CD release workflow**:
-   Observe `.github/workflows/release.yml` for execution and verify all 4 channels.
+   Observe `.github/workflows/release.yml` for execution and verify all 4 channels. `prepare-tag` pushes `release/<tag>` on `origin` automatically — no manual branch step needed.
 6. **Verify provenance and signature on a published archive**:
    run both commands under "Verifying a downloaded archive" above against
    one real asset from the new release.
