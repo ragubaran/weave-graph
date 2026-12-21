@@ -46,33 +46,56 @@ pub fn visibility_rule(language: Language) -> VisibilityRule {
         }
         Language::Java => |sig, _| sig.to_ascii_lowercase().contains("public"),
         Language::C | Language::Cpp => |sig, _| !sig.starts_with("static"),
-        // Extended-language variants are gated like the enum: when
-        // `lang-extended` is off none of them exist, so their rules (mirroring
-        // the base-language rule above) are compiled only under the feature.
-        #[cfg(feature = "lang-extended")]
+        // Each extended-language rule is gated on its own language's
+        // feature (P19.9), mirroring `language.rs`/`extract/mod.rs`. The
+        // two core-riding groups (ArkTs; ObjC/Metal/Cuda) and Solidity have
+        // no dependency of their own and stay on the `lang-extended` umbrella.
+        #[cfg(feature = "lang-dart")]
         Language::Dart => |_, name| !name.starts_with('_'),
         #[cfg(feature = "lang-extended")]
         Language::ArkTs => |sig, _| sig.contains("export"),
-        #[cfg(feature = "lang-extended")]
-        Language::Kotlin
-        | Language::CSharp
-        | Language::Scala
-        | Language::Swift
-        | Language::Php
-        | Language::VisualBasic => |sig, _| sig.to_ascii_lowercase().contains("public"),
+        #[cfg(feature = "lang-kotlin")]
+        Language::Kotlin => |sig, _| sig.to_ascii_lowercase().contains("public"),
+        // `VisualBasic` rides the C# grammar (no dependency of its own), so
+        // it shares `CSharp`'s feature rather than `lang-extended`.
+        #[cfg(feature = "lang-csharp")]
+        Language::CSharp | Language::VisualBasic => {
+            |sig, _| sig.to_ascii_lowercase().contains("public")
+        }
+        #[cfg(feature = "lang-scala")]
+        Language::Scala => |sig, _| sig.to_ascii_lowercase().contains("public"),
+        #[cfg(feature = "lang-swift")]
+        Language::Swift => |sig, _| sig.to_ascii_lowercase().contains("public"),
+        #[cfg(feature = "lang-php")]
+        Language::Php => |sig, _| sig.to_ascii_lowercase().contains("public"),
         #[cfg(feature = "lang-extended")]
         Language::Solidity => |sig, _| sig.contains("public") || sig.contains("external"),
-        #[cfg(feature = "lang-extended")]
+        #[cfg(feature = "lang-elixir")]
         Language::Elixir => |sig, _| !sig.contains("defp"),
-        #[cfg(feature = "lang-extended")]
+        #[cfg(feature = "lang-zig")]
         Language::Zig => |sig, _| sig.starts_with("pub"),
         #[cfg(feature = "lang-extended")]
         Language::ObjC | Language::Metal | Language::Cuda => |sig, _| !sig.starts_with("static"),
         // Scripting/config languages: every symbol is top-level and callable
-        // by any importer — exported by construction. Base variants have
-        // explicit arms above, so this catch-all exists only when the
-        // extended variants (which it absorbs) are present.
-        #[cfg(feature = "lang-extended")]
+        // by any importer — exported by construction. Reachable whenever any
+        // of its own member languages is present; every zero-cost derived
+        // language without an explicit rule above rides one of these.
+        #[cfg(any(
+            feature = "lang-bash",
+            feature = "lang-powershell",
+            feature = "lang-lua",
+            feature = "lang-yaml",
+            feature = "lang-toml",
+            feature = "lang-json",
+            feature = "lang-properties",
+            feature = "lang-haskell",
+            feature = "lang-sql",
+            feature = "lang-html",
+            feature = "lang-css",
+            feature = "lang-r",
+            feature = "lang-ruby",
+            feature = "lang-elixir"
+        ))]
         _ => |_, _| true,
     }
 }

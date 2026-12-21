@@ -43,16 +43,13 @@ ureq = { version = "3.1.2", default-features = false, features = ["rustls", "jso
 serde_yaml = { version = "0.9.34", optional = true }
 sha2 = { version = "0.10", optional = true }
 notify = { version = "8.2.0", optional = true }
-# Not feature-gated: `weave-graph-core` already links `roaring`
-# unconditionally (CSR reachability), so naming it directly here for
-# `blast.rs`'s own bitmap union adds zero new dependency to any build.
-roaring = "0.11.5"
 
 [dev-dependencies]
 assert_cmd = "2.0"
 predicates = "3.1"
 tempfile = "3.27.0"
 criterion = "0.8.2"
+tiktoken-rs = "0.12.1"
 
 [features]
 notes = ["weave-graph-core/notes", "weave-graph-mcp/notes"]
@@ -61,12 +58,60 @@ notes = ["weave-graph-core/notes", "weave-graph-mcp/notes"]
 # 8-core-language binary (impl.md M3.8's binary-size fix) as a side effect
 # of there being something in `default` to opt out of for the first time.
 default = ["lang-extended"]
-lang-extended = ["weave-graph-parse/lang-extended"]
-# Standalone opt-in, deliberately not in `team`/`custom`/`default`: the
-# Flask-route pilot (impl.md P10.8) is a scoped single-framework pilot, not
-# a general product surface yet. Forwarding it is all this needs — route
-# nodes/edges flow through the existing generic `Node.kind`/`Edge.kind`
-# string pipeline, no CLI-side special-casing required.
+# One passthrough per extended grammar (P19.9), mirroring
+# `weave-graph-parse`'s own split: this crate's own `#[cfg(feature = "lang-x")]`
+# gates (verify.rs's `language_name`, index.rs's `is_data_file`) check these
+# names directly, so `lang-extended` must enable all of them, not just
+# forward to `weave-graph-parse/lang-extended` — the same aggregation
+# `weave-graph-parse`'s own `lang-extended` does for its 21.
+lang-extended = [
+    "weave-graph-parse/lang-extended",
+    "lang-bash",
+    "lang-csharp",
+    "lang-css",
+    "lang-dart",
+    "lang-elixir",
+    "lang-haskell",
+    "lang-html",
+    "lang-json",
+    "lang-kotlin",
+    "lang-lua",
+    "lang-php",
+    "lang-powershell",
+    "lang-properties",
+    "lang-r",
+    "lang-ruby",
+    "lang-scala",
+    "lang-sql",
+    "lang-swift",
+    "lang-toml",
+    "lang-yaml",
+    "lang-zig",
+]
+lang-bash = ["weave-graph-parse/lang-bash"]
+lang-csharp = ["weave-graph-parse/lang-csharp"]
+lang-css = ["weave-graph-parse/lang-css"]
+lang-dart = ["weave-graph-parse/lang-dart"]
+lang-elixir = ["weave-graph-parse/lang-elixir"]
+lang-haskell = ["weave-graph-parse/lang-haskell"]
+lang-html = ["weave-graph-parse/lang-html"]
+lang-json = ["weave-graph-parse/lang-json"]
+lang-kotlin = ["weave-graph-parse/lang-kotlin"]
+lang-lua = ["weave-graph-parse/lang-lua"]
+lang-php = ["weave-graph-parse/lang-php"]
+lang-powershell = ["weave-graph-parse/lang-powershell"]
+lang-properties = ["weave-graph-parse/lang-properties"]
+lang-r = ["weave-graph-parse/lang-r"]
+lang-ruby = ["weave-graph-parse/lang-ruby"]
+lang-scala = ["weave-graph-parse/lang-scala"]
+lang-sql = ["weave-graph-parse/lang-sql"]
+lang-swift = ["weave-graph-parse/lang-swift"]
+lang-toml = ["weave-graph-parse/lang-toml"]
+lang-yaml = ["weave-graph-parse/lang-yaml"]
+lang-zig = ["weave-graph-parse/lang-zig"]
+# Route nodes/edges flow through the existing generic `Node.kind`/`Edge.kind`
+# string pipeline, no CLI-side special-casing required. Standalone opt-in
+# on Standard; shipped by default on Custom (see `custom` below).
 framework-routes = ["weave-graph-parse/framework-routes"]
 hub = ["dep:weave-graph-hub"]
 hub-provenance = ["hub", "weave-graph-hub/hub-provenance"]
@@ -90,6 +135,6 @@ viz = []
 # optional add-on (unlocks one more finding source), not forced.
 pr-review = ["federation"]
 hygiene = ["weave-graph-core/hygiene", "weave-graph-parse/hygiene", "weave-graph-mcp/hygiene"]
-team = ["docs", "federation", "fts", "vector"]
-custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review"]
+team = ["docs", "federation", "fts", "vector", "viz", "watch"]
+custom = ["team", "hub", "hub-provenance", "provenance", "rbac", "otel", "policy-lint", "fts", "vector", "pr-review", "framework-routes"]
 watch = ["dep:notify"]

@@ -81,6 +81,25 @@ fn query_vm_json_extends_and_main_imports() {
 }
 
 #[test]
+fn query_vm_json_signature_is_capped_for_a_huge_minified_value() {
+    // A minified (single-line) value, like a real `coverage.json`, gives
+    // `.lines().next()` the whole blob with no second line to stop at.
+    let huge = "x".repeat(10_000);
+    let source = format!("{{\"data\": \"{huge}\"}}");
+    let file = parse(Language::Json, "coverage.json", &source);
+    let data = file
+        .symbols
+        .iter()
+        .find(|s| s.symbol == "data")
+        .expect("the data key must still be indexed");
+    assert!(
+        data.signature.chars().count() < 3000,
+        "signature must be capped, got {} chars",
+        data.signature.chars().count()
+    );
+}
+
+#[test]
 fn query_vm_yaml_depends_on_and_include_role() {
     let source = r#"
 depends_on:

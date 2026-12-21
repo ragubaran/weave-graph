@@ -66,11 +66,12 @@ fn full_reindex_indexes_symbols_and_cross_file_edges() {
     let stats = full_reindex(fx.root(), &fx.weave_dir, &fx.active_db, &files).unwrap();
 
     assert_eq!(stats.files, 2);
-    assert_eq!(stats.symbols, 2);
+    // +2 for each file's own `<module>` anchor node (GRAPH-06).
+    assert_eq!(stats.symbols, 4);
     assert_eq!(stats.edges, 1);
 
     let storage = fx.storage();
-    assert_eq!(storage.all_nodes().unwrap().len(), 2);
+    assert_eq!(storage.all_nodes().unwrap().len(), 4);
     assert_eq!(storage.all_edges().unwrap().len(), 1);
 }
 
@@ -416,7 +417,9 @@ fn failed_incremental_promotion_preserves_the_active_graph() {
         .into_iter()
         .map(|node| node.symbol)
         .collect();
-    assert_eq!(symbols, ["helper"]);
+    // "<module>" is the file's own anchor node every structural edge
+    // resolves against (GRAPH-06); one is written alongside "helper".
+    assert_eq!(symbols, ["helper", "<module>"]);
 }
 
 #[test]
@@ -461,9 +464,10 @@ fn unparseable_unsupported_and_unreadable_files_are_skipped_not_fatal() {
         .map(|n| n.symbol)
         .collect();
     // good.rs parses; broken.rs error-recovers a symbol (tree-sitter is
-    // tolerant); blob.bin and the vanished file contribute nothing.
+    // tolerant); blob.bin and the vanished file contribute nothing. Each
+    // parsed file also writes its own "<module>" anchor node (GRAPH-06).
     assert!(symbols.contains(&"fine".to_string()), "{symbols:?}");
-    assert_eq!(symbols.len(), 3, "{symbols:?}");
+    assert_eq!(symbols.len(), 6, "{symbols:?}");
 }
 
 /// A leftover `.rebuild` file from a crashed previous run is replaced, not
@@ -595,6 +599,44 @@ fn full_reindex_does_not_leak_a_doc_comment_onto_the_next_symbol() {
     assert_eq!(matched.symbol, "load_config");
 }
 
+// JSON extraction itself (`extract_json`) needs `lang-extended`; without
+// it `coverage.json` is not recognized as indexable at all, which this
+// test's own second assertion would otherwise wrongly read as a failure.
+#[cfg(all(feature = "fts", feature = "lang-extended"))]
+#[test]
+fn full_reindex_does_not_index_a_large_data_file_value_as_fts_text() {
+    let fx = Fixture::new();
+    // A JSON key's node spans its whole value — indexing that whole span
+    // as FTS body text, on top of an uncapped signature, is what let one
+    // real coverage.json blow a 6.55 MiB index up to 41.77 MiB (Phase 19,
+    // PERF-G18). A marker placed well past the signature cap must not be
+    // searchable: body text is suppressed for data files, and the
+    // (legitimately value-carrying) signature column is itself capped.
+    let filler = "x".repeat(3_000);
+    fx.write(
+        "coverage.json",
+        &format!("{{\"data\": \"{filler}unique_marker_past_the_cap\"}}"),
+    );
+    let files = fx.discovered_files(&["coverage.json"]);
+    full_reindex(fx.root(), &fx.weave_dir, &fx.active_db, &files).unwrap();
+
+    let storage = fx.storage();
+    assert!(
+        storage
+            .search_symbols("\"unique_marker_past_the_cap\"", 10, None)
+            .unwrap()
+            .is_empty(),
+        "a data-file value past the cap must not be searchable"
+    );
+    assert!(
+        !storage
+            .search_symbols("\"data\"", 10, None)
+            .unwrap()
+            .is_empty(),
+        "the key itself must still be indexed as a symbol"
+    );
+}
+
 #[cfg(feature = "fts")]
 #[test]
 fn incremental_reindex_updates_body_text_for_a_changed_node() {
@@ -682,4 +724,23 @@ fn path_is_excluded_matches_exact_and_directory_prefixes_only() {
         "a sibling directory sharing the prefix string must not match"
     );
     assert!(!path_is_excluded("src/lib.rs", "vendor"));
+}
+
+#[test]
+fn parser_pool_survives_a_deeply_nested_source_file() {
+    let fixture = Fixture::new();
+    let depth = 20_000;
+    let source = format!(
+        "fn main() {{ let x = {}Z{}; }}",
+        "S(".repeat(depth),
+        ")".repeat(depth)
+    );
+    fixture.write("deep.rs", &source);
+    let files = fixture.discovered_files(&["deep.rs"]);
+
+    let pool = bounded_parser_pool(2).unwrap();
+    let parsed = parse_chunk_mapped(&pool, fixture.root(), &files, &|_, file| file.calls.len());
+
+    assert_eq!(parsed.len(), 1);
+    assert!(parsed[0].1.is_some_and(|calls| calls >= depth));
 }

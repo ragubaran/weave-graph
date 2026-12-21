@@ -185,6 +185,40 @@ fn reachable_within_bounds_by_hop_count_and_supports_set_intersection() {
 /// *backward* — a capability `reachable_within` (outbound-only) never had,
 /// and `Storage::get_callers`'s SQL path never bounded by depth.
 #[test]
+fn multi_seed_traversals_equal_the_union_of_single_seed_ones() {
+    // Two chains sharing node 5: 1 -> 2 -> 5 -> 6 and 3 -> 4 -> 5.
+    let storage = FakeStorage {
+        nodes: (1..=6).map(node).collect(),
+        edges: vec![
+            edge(1, 2, 1.0),
+            edge(2, 5, 1.0),
+            edge(5, 6, 1.0),
+            edge(3, 4, 1.0),
+            edge(4, 5, 1.0),
+        ],
+    };
+    let graph = CsrGraph::load(&storage).unwrap();
+    for hops in [0, 1, 2, u32::MAX] {
+        assert_eq!(
+            graph.callers_within_many(&[2, 4], hops),
+            graph.callers_within(2, hops) | graph.callers_within(4, hops),
+            "callers, {hops} hops"
+        );
+        assert_eq!(
+            graph.reachable_within_many(&[1, 3], hops),
+            graph.reachable_within(1, hops) | graph.reachable_within(3, hops),
+            "callees, {hops} hops"
+        );
+    }
+    assert!(graph.callers_within_many(&[], 3).is_empty());
+    assert!(
+        graph.callers_within_many(&[99], 3).is_empty(),
+        "unknown seed"
+    );
+    assert_eq!(graph.reachable_within_many(&[1, 99], 0).len(), 1);
+}
+
+#[test]
 fn callers_within_bounds_by_hop_count_over_the_reverse_direction() {
     // 1 -> 2 -> 3 -> 4 (1 calls 2, 2 calls 3, 3 calls 4)
     let storage = FakeStorage {

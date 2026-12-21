@@ -1,5 +1,5 @@
 use super::*;
-use crate::tools::ImpactRadiusArgs;
+use crate::tools::{ImpactDirection, ImpactRadiusArgs};
 use weave_graph_core::{Edge, Node, Storage, StorageError};
 use weave_graph_store_sqlite::SqliteStorage;
 
@@ -101,6 +101,7 @@ fn storage_error_is_reported_not_panicked() {
         ImpactRadiusArgs {
             symbol: "root",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -135,6 +136,7 @@ fn mask_is_applied_to_every_node_before_rendering() {
         ImpactRadiusArgs {
             symbol: "root",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         Some(mask),
     );
@@ -153,6 +155,7 @@ fn very_small_max_tokens_sheds_a_hub_all_the_way_to_module_summary() {
         ImpactRadiusArgs {
             symbol: "root",
             max_tokens: Some(3),
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -182,6 +185,7 @@ fn impact_radius_finds_all_downstream_nodes() {
         ImpactRadiusArgs {
             symbol: "root",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -204,6 +208,7 @@ fn impact_radius_terminates_on_cycle() {
         ImpactRadiusArgs {
             symbol: "a",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -220,6 +225,7 @@ fn unknown_symbol_returns_not_found() {
         ImpactRadiusArgs {
             symbol: "ghost",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -242,6 +248,7 @@ fn large_radius_truncates_display_to_20() {
         ImpactRadiusArgs {
             symbol: "s1",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -296,39 +303,81 @@ fn hub_storage() -> (SqliteStorage, CsrGraph) {
 }
 
 #[test]
-fn small_max_tokens_sheds_a_hub_to_a_summary_not_an_unbounded_list() {
+fn small_max_tokens_groups_a_hub_by_file_before_summarizing() {
     let (storage, csr) = hub_storage();
-    let result = weave_impact_radius(
-        &storage,
-        &csr,
-        ImpactRadiusArgs {
-            symbol: "root",
-            max_tokens: Some(40),
-        },
-        None,
-    );
+    let run = |max_tokens| {
+        weave_impact_radius(
+            &storage,
+            &csr,
+            ImpactRadiusArgs {
+                symbol: "root",
+                max_tokens,
+                direction: ImpactDirection::Callees,
+            },
+            None,
+        )
+        .text
+    };
+
+    // One token under the line form forces the lossless grouped tier: the
+    // same 20 symbols with each path printed once.
+    let full_size = crate::tools::estimate_tokens(&run(None));
+    let grouped = run(Some(full_size - 1));
     assert!(
-        result.text.contains("shed to"),
-        "tier marker present: {}",
-        result.text
+        grouped.contains("  leafmod0.rs: leaf0:1, leaf1:1"),
+        "{grouped}"
     );
+    assert!(!grouped.contains("leaf0 (leafmod0.rs:1)"), "{grouped}");
+    assert!(grouped.contains("100 symbols affected"), "{grouped}");
+    assert!(grouped.contains("... and 80 more"), "{grouped}");
     assert!(
-        result.text.contains("100 symbols affected"),
+        crate::tools::estimate_tokens(&grouped) < full_size,
+        "{grouped}"
+    );
+
+    // One token under the grouped size falls through to a summary tier.
+    let grouped_size = crate::tools::estimate_tokens(&grouped);
+    let summary = run(Some(grouped_size - 1));
+    assert!(
+        summary.contains("shed to"),
+        "tier marker present: {summary}"
+    );
+    assert!(summary.contains("100 symbols affected"), "{summary}");
+}
+
+#[test]
+fn callers_direction_reports_what_depends_on_the_symbol() {
+    let (storage, csr) = hub_storage();
+    let run = |direction| {
+        weave_impact_radius(
+            &storage,
+            &csr,
+            ImpactRadiusArgs {
+                symbol: "leaf3",
+                max_tokens: None,
+                direction,
+            },
+            None,
+        )
+    };
+
+    let callees = run(ImpactDirection::Callees);
+    assert_eq!(callees.symbol_count, 0, "{}", callees.text);
+
+    let callers = run(ImpactDirection::Callers);
+    assert_eq!(callers.symbol_count, 1, "{}", callers.text);
+    assert!(
+        callers
+            .text
+            .contains("impact_radius: leaf3 (1 symbols affected)"),
         "{}",
-        result.text
+        callers.text
     );
-    // The shed output must actually be within the estimate.
-    assert!(
-        crate::tools::estimate_tokens(&result.text) <= 40,
-        "{}",
-        result.text
-    );
-    // The full per-symbol list (first 20 leaves) must not be present.
-    assert!(
-        !result.text.contains("leaf0 (leaf0.rs:1)"),
-        "{}",
-        result.text
-    );
+    assert!(callers.text.contains("root (hub.rs:1)"), "{}", callers.text);
+
+    let both = run(ImpactDirection::Both);
+    assert_eq!(both.symbol_count, 1, "{}", both.text);
+    assert!(both.text.contains("[callers+callees]"), "{}", both.text);
 }
 
 #[test]
@@ -340,6 +389,7 @@ fn omitted_max_tokens_returns_the_legacy_full_format() {
         ImpactRadiusArgs {
             symbol: "root",
             max_tokens: None,
+            direction: ImpactDirection::Callees,
         },
         None,
     );
@@ -347,7 +397,7 @@ fn omitted_max_tokens_returns_the_legacy_full_format() {
     assert!(
         result
             .text
-            .contains("impact_radius: root (100 symbols affected)")
+            .contains("impact_radius: root [callees] (100 symbols affected)")
     );
     assert!(result.text.contains("leaf0 (leafmod0.rs:1)"));
     assert!(result.text.contains("leaf19 (leafmod1.rs:1)"));

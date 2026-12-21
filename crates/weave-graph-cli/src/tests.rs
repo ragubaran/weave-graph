@@ -555,3 +555,82 @@ fn mcp_tokens_reject_empty_and_duplicate_credentials() {
             .contains("duplicate")
     );
 }
+
+/// Core Invariant 9 (zero invention) for `skills/*.md` (P19.11): every
+/// `weave <subcommand>` (and, where that subcommand nests further,
+/// `weave <subcommand> <nested-subcommand>`) mentioned there must be a real
+/// node in the compiled `clap::Command` tree, not a name or flag the binary
+/// doesn't actually accept. Runs only in the build that has every mentioned
+/// subcommand compiled in (`federation`+`fts`+`pr-review`+`policy-lint`,
+/// e.g. `--features custom,hygiene`) — the same build this crate's own
+/// verification gate already runs.
+#[cfg(all(
+    feature = "federation",
+    feature = "fts",
+    feature = "pr-review",
+    feature = "policy-lint"
+))]
+#[test]
+fn skill_files_never_name_an_unknown_weave_subcommand() {
+    use clap::CommandFactory;
+
+    fn strip(token: &str) -> &str {
+        token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+    }
+
+    let root = Cli::command();
+    let skills_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
+    let mut checked = 0usize;
+    for entry in fs::read_dir(&skills_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let content = fs::read_to_string(&path).unwrap();
+        let words: Vec<&str> = content.split_whitespace().collect();
+        for i in 0..words.len() {
+            if strip(words[i]) != "weave" {
+                continue;
+            }
+            // A self-closed inline code span (`` `weave` ``, or with
+            // surrounding punctuation like `` (`weave`), ``) just names the
+            // product/tier, not an invocation: it opens and closes its own
+            // backtick pair in this one token. An invocation's code span
+            // continues into the following word(s), so it has at most one.
+            if words[i].matches('`').count() >= 2 {
+                continue;
+            }
+            let Some(sub_name) = words.get(i + 1).map(|w| strip(w)) else {
+                continue;
+            };
+            if sub_name.is_empty() || sub_name.starts_with('-') {
+                continue;
+            }
+            let Some(sub_cmd) = root.find_subcommand(sub_name) else {
+                panic!(
+                    "{}: `weave {sub_name}` is not a real subcommand of the compiled binary",
+                    path.display()
+                );
+            };
+            checked += 1;
+            if sub_cmd.get_subcommands().next().is_none() {
+                continue;
+            }
+            let Some(nested_name) = words.get(i + 2).map(|w| strip(w)) else {
+                continue;
+            };
+            if nested_name.is_empty() || nested_name.starts_with('-') {
+                continue;
+            }
+            assert!(
+                sub_cmd.find_subcommand(nested_name).is_some(),
+                "{}: `weave {sub_name} {nested_name}` is not a real subcommand of the compiled binary",
+                path.display()
+            );
+        }
+    }
+    assert!(
+        checked > 0,
+        "expected at least one `weave <subcommand>` mention across skills/*.md"
+    );
+}

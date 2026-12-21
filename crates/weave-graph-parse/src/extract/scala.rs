@@ -128,5 +128,5 @@ fn collect_calls(node: Node, source: &[u8], caller_moniker: &str, file: &mut Par
     }
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-scala"))]
 mod tests;

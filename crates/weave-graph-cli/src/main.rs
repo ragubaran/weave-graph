@@ -623,7 +623,32 @@ enum SlmAction {
     },
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Reports a command's failure exactly as `main` would have printed the
+/// original error: `Termination` formats it with `{:?}`.
+struct Failure(String);
+
+impl std::fmt::Debug for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+// Every command runs on a thread with a stack sized for deeply nested
+// sources, since the main thread's 8 MiB (or less) still aborts on them.
+fn main() -> Result<(), Failure> {
+    let report = |error: Box<dyn std::error::Error>| Failure(format!("{error:?}"));
+    let worker = std::thread::Builder::new()
+        .stack_size(weave_graph_parse::EXTRACT_STACK_BYTES)
+        .spawn(move || run().map_err(report));
+    match worker {
+        Ok(handle) => handle
+            .join()
+            .unwrap_or_else(|_| Err(Failure("weave stopped unexpectedly".to_string()))),
+        Err(_) => run().map_err(report),
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     #[cfg(feature = "rbac")]
     let as_subject = cli.r#as.clone();

@@ -35,9 +35,9 @@ cargo build --release -p weave-graph-cli --features team
 cp target/release/weave ~/.local/bin/
 ```
 
-- `--features team` (`docs` + `federation` + `fts` + `vector`, **`13.45 MiB`** on Linux x86_64) is the Standard `weave` release profile.
-- `--no-default-features` builds the 8-core-language minimal profile (**`12.84 MiB`** on Linux x86_64, `9.67 MiB` on macOS).
-- `--features custom` (**`13.89 MiB`** on Linux x86_64) builds the Self-Hosted `weave-custom` suite. See [Self-Hosted](self-hosted.md) and [Features](features.md).
+- `--features team` (`docs` + `federation` + `fts` + `vector`, **`44.51 MiB`** on Linux x86_64, or `13.45 MiB` with `--no-default-features`) is the Standard `weave` release tier.
+- `--no-default-features` builds the 8-core-language minimal profile, which drops `lang-extended` (**`12.84 MiB`** on Linux x86_64, `9.67 MiB` on macOS). It is a size profile, not a release tier.
+- `--features custom` (**`44.95 MiB`** on Linux x86_64, or `13.89 MiB` with `--no-default-features`) builds the `weave-custom` release tier. See [Self-Hosted](self-hosted.md) and [Features](features.md).
 
 ---
 

@@ -57,28 +57,55 @@ pulldown-cmark = { version = "0.13", optional = true }
 default = ["lang-extended"]
 hygiene = ["weave-graph-core/hygiene"]
 docs = ["dep:pulldown-cmark"]
+# One Cargo feature per extended grammar (P19.9): each gates only its own
+# `dep:tree-sitter-x`, so a from-source build can drop the languages it
+# doesn't need. `lang-extended` is their union, unchanged for anyone who
+# doesn't care to split it — enabling it turns every one of these on too,
+# so `#[cfg(feature = "lang-bash")]`-style gates elsewhere never need to
+# also name `lang-extended` explicitly.
+lang-bash = ["dep:tree-sitter-bash"]
+lang-csharp = ["dep:tree-sitter-c-sharp"]
+lang-css = ["dep:tree-sitter-css"]
+lang-dart = ["dep:tree-sitter-dart"]
+lang-elixir = ["dep:tree-sitter-elixir"]
+lang-haskell = ["dep:tree-sitter-haskell"]
+lang-html = ["dep:tree-sitter-html"]
+lang-json = ["dep:tree-sitter-json"]
+lang-kotlin = ["dep:tree-sitter-kotlin-ng"]
+lang-lua = ["dep:tree-sitter-lua"]
+lang-php = ["dep:tree-sitter-php"]
+lang-powershell = ["dep:tree-sitter-powershell"]
+lang-properties = ["dep:tree-sitter-properties"]
+lang-r = ["dep:tree-sitter-r"]
+lang-ruby = ["dep:tree-sitter-ruby"]
+lang-scala = ["dep:tree-sitter-scala"]
+lang-sql = ["dep:tree-sitter-sequel"]
+lang-swift = ["dep:tree-sitter-swift"]
+lang-toml = ["dep:tree-sitter-toml-ng"]
+lang-yaml = ["dep:tree-sitter-yaml"]
+lang-zig = ["dep:tree-sitter-zig"]
 lang-extended = [
-    "dep:tree-sitter-bash",
-    "dep:tree-sitter-c-sharp",
-    "dep:tree-sitter-css",
-    "dep:tree-sitter-dart",
-    "dep:tree-sitter-elixir",
-    "dep:tree-sitter-haskell",
-    "dep:tree-sitter-html",
-    "dep:tree-sitter-json",
-    "dep:tree-sitter-kotlin-ng",
-    "dep:tree-sitter-lua",
-    "dep:tree-sitter-php",
-    "dep:tree-sitter-powershell",
-    "dep:tree-sitter-properties",
-    "dep:tree-sitter-r",
-    "dep:tree-sitter-ruby",
-    "dep:tree-sitter-scala",
-    "dep:tree-sitter-sequel",
-    "dep:tree-sitter-swift",
-    "dep:tree-sitter-toml-ng",
-    "dep:tree-sitter-yaml",
-    "dep:tree-sitter-zig",
+    "lang-bash",
+    "lang-csharp",
+    "lang-css",
+    "lang-dart",
+    "lang-elixir",
+    "lang-haskell",
+    "lang-html",
+    "lang-json",
+    "lang-kotlin",
+    "lang-lua",
+    "lang-php",
+    "lang-powershell",
+    "lang-properties",
+    "lang-r",
+    "lang-ruby",
+    "lang-scala",
+    "lang-sql",
+    "lang-swift",
+    "lang-toml",
+    "lang-yaml",
+    "lang-zig",
 ]
 # P10.8: typed `route -> handler` edges, pilot scoped to Flask-style
 # `@app.route()`/`@app.get()`/etc. decorators over the existing Python

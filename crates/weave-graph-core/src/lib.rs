@@ -4,8 +4,10 @@
 //! this one, never the reverse.
 
 pub mod auth;
+pub mod changes;
 mod cluster;
 mod csr;
+pub mod doc_comment;
 #[cfg(feature = "vector")]
 pub mod embedding;
 mod error;

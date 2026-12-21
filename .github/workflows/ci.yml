@@ -4,8 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
+
+# A new push to a PR supersedes its in-flight run. Pushes to `main` are never
+# cancelled, so every merged commit keeps a complete record.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,11 +22,45 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # 0. Change Detection
+  # ---------------------------------------------------------------------------
+  # A PR that only touches docs/, *.md or LICENSE skips every job below (the
+  # skipped jobs report success to branch protection). Pushes and manual runs
+  # always run everything.
+  changes:
+    name: Detect Code Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = "pull_request" ]; then
+            if ! git diff --name-only "$BASE_SHA" HEAD | grep -qvE '^(docs/|.*\.md$|LICENSE$)'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code changes: $code"
+
+  # ---------------------------------------------------------------------------
   # 1. Lint & Format Verification
   # ---------------------------------------------------------------------------
   lint:
     name: Lint & Code Style
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -218,6 +261,8 @@ jobs:
   n-plus-one:
     name: N+1 (Beta) Compatibility Check
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     continue-on-error: true
     steps:
       - name: Checkout Repository
@@ -401,3 +446,69 @@ jobs:
         run: |
           echo "Python bindings tests completed successfully"
           echo "Coverage tracking now properly implemented per crate"
+
+  # ---------------------------------------------------------------------------
+  # 9. Blast-Radius Review (`weave pr-review`, the `custom` tier, run on this
+  # repo's own PRs)
+  # ---------------------------------------------------------------------------
+  # Indexes the PR's merge commit and scores the PR against its base. The
+  # index is built at the commit being reviewed, so touched symbols are
+  # matched by changed line rather than by whole file. Blocker findings fail
+  # the job; the report is posted as one sticky PR comment either way. Fork
+  # PRs get a read-only token, so they are reviewed but not commented on.
+  pr-review:
+    name: Blast-Radius Review (weave pr-review)
+    runs-on: ubuntu-latest
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout Repository (full history for the merge-base diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build weave (custom tier)
+        run: cargo build --locked -p weave-graph-cli --features custom
+
+      - name: Index this checkout
+        run: target/debug/weave index
+
+      - name: Review PR blast radius
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: target/debug/weave pr-review --base "origin/$BASE_REF" --format md --out pr-review.md --fail-on blocker
+
+      # GitHub rejects comments over 65,536 characters. The report caps its
+      # own lists, so this is a backstop; the full text stays in the artifact.
+      - name: Fit the report to the comment size limit
+        if: always() && hashFiles('pr-review.md') != ''
+        run: |
+          if [ "$(wc -c < pr-review.md)" -gt 60000 ]; then
+            head -c 60000 pr-review.md | iconv -c -f UTF-8 -t UTF-8 > pr-review-comment.md
+            printf '\n\n_Report truncated; the full report is in the job artifact._\n' >> pr-review-comment.md
+          else
+            cp pr-review.md pr-review-comment.md
+          fi
+
+      - name: Upload full review report
+        if: always() && hashFiles('pr-review.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-review-report
+          path: pr-review.md
+
+      - name: Post review comment
+        if: always() && hashFiles('pr-review-comment.md') != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR_NUMBER" --body-file pr-review-comment.md --edit-last --create-if-none

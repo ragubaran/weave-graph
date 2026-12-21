@@ -182,5 +182,5 @@ fn push_symbol(
     moniker
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-css"))]
 mod tests;

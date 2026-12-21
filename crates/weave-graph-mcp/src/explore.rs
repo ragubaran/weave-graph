@@ -6,8 +6,8 @@ use crate::file_api::{render_cards, weave_file_api};
 use crate::impact_radius::weave_impact_radius;
 use crate::repo_map::weave_repo_map;
 use crate::tools::{
-    ExploreArgs, ExploreResult, FileApiArgs, ImpactRadiusArgs, RepoMapArgs, TraceCallsArgs,
-    estimate_tokens, resolve_symbol,
+    ExploreArgs, ExploreFocus, ExploreResult, FileApiArgs, ImpactDirection, ImpactRadiusArgs,
+    RepoMapArgs, TraceCallsArgs, estimate_tokens, resolve_symbol,
 };
 use crate::trace_calls::weave_trace_calls;
 
@@ -163,6 +163,7 @@ pub fn weave_explore(
         storage,
         FileApiArgs {
             paths: &[target.path.as_str()],
+            docs_root: None,
             max_tokens: None,
         },
         mask,
@@ -184,6 +185,7 @@ pub fn weave_explore(
         ImpactRadiusArgs {
             symbol,
             max_tokens: None,
+            direction: ImpactDirection::default(),
         },
         mask,
     );
@@ -191,31 +193,34 @@ pub fn weave_explore(
         "(unavailable — no repo root, redacted path, or file not found)".to_string()
     });
 
-    let sections = vec![
-        Section {
-            heading: format!("file API ({})", target.path),
-            text: render_cards(&file_api.cards, None),
-            droppable: false,
-        },
-        Section {
-            heading: "impact radius".to_string(),
-            text: impact.text,
-            droppable: true,
-        },
-        Section {
-            heading: "call trace (depth 2)".to_string(),
-            text: trace.text,
-            droppable: true,
-        },
-        Section {
-            heading: format!(
-                "source excerpt ({}:L{}-{})",
-                target.path, target.line_start, target.line_end
-            ),
-            text: excerpt,
-            droppable: true,
-        },
-    ];
+    let file_api = Section {
+        heading: format!("file API ({})", target.path),
+        text: render_cards(&file_api.cards, None),
+        droppable: false,
+    };
+    let impact = Section {
+        heading: "impact radius".to_string(),
+        text: impact.text,
+        droppable: true,
+    };
+    let trace = Section {
+        heading: "call trace (depth 2)".to_string(),
+        text: trace.text,
+        droppable: true,
+    };
+    let excerpt = Section {
+        heading: format!(
+            "source excerpt ({}:L{}-{})",
+            target.path, target.line_start, target.line_end
+        ),
+        text: excerpt,
+        droppable: true,
+    };
+    // `finish` sheds from the back, so the last section goes first.
+    let sections = match args.focus {
+        ExploreFocus::Interface => vec![file_api, impact, trace, excerpt],
+        ExploreFocus::Behavior => vec![file_api, excerpt, trace, impact],
+    };
     finish(sections, args.max_tokens)
 }
 

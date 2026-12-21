@@ -2,6 +2,11 @@
 /target/
 **/*.rs.bk
 *.info
+/coverage.json
+
+# Python (scripts/*.py helper scripts)
+__pycache__/
+*.pyc
 
 # Runtime index data a `weave init` project writes locally — not this repo's own state
 .weave/

@@ -348,6 +348,25 @@ fn visibility_filter_reuses_the_contract_visibility_rule() {
     assert!(!result.contains("privateCaller ("), "{result}");
 }
 
+/// Python's visibility rule ("doesn't start with `_`") defaults to true
+/// on empty input — the per-file `<module>` anchor node (GRAPH-06) must
+/// never ride that default into a `visibility:public` match.
+#[test]
+fn visibility_filter_never_matches_the_module_anchor_node() {
+    let mut storage = SqliteStorage::open_in_memory().unwrap();
+    let root = storage.upsert_node(&node("root.rs", "root")).unwrap();
+    let anchor_node = Node {
+        kind: "module".into(),
+        signature: String::new(),
+        ..node("mod.py", "<module>")
+    };
+    let anchor_id = storage.upsert_node(&anchor_node).unwrap();
+    storage.upsert_edge(&edge(anchor_id, root)).unwrap();
+
+    let result = run(&storage, "callers(root) visibility:public", None).unwrap();
+    assert!(!result.contains("<module>"), "{result}");
+}
+
 #[test]
 fn edge_filter_narrows_callers_to_one_edge_kind() {
     let mut storage = SqliteStorage::open_in_memory().unwrap();

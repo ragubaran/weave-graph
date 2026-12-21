@@ -70,11 +70,21 @@ pub fn weave_find_all(
         })
         .collect();
     let total_matches = filtered.len();
+    if args.offset > 0 && args.offset >= total_matches {
+        return FindAllResult {
+            text: format!(
+                "offset {} is past the last of {total_matches} match(es)",
+                args.offset
+            ),
+            total_matches,
+        };
+    }
+    let page = &filtered[args.offset..];
 
     let limit = args.limit.max(1);
-    let mut shown = filtered.len().min(limit);
+    let mut shown = page.len().min(limit);
     loop {
-        let text = render(&filtered[..shown], total_matches);
+        let text = render(&page[..shown], total_matches, args.offset);
         let fits = args
             .max_tokens
             .is_none_or(|budget| estimate_tokens(&text) <= budget);
@@ -88,7 +98,7 @@ pub fn weave_find_all(
     }
 }
 
-fn render(shown: &[&Node], total_matches: usize) -> String {
+fn render(shown: &[&Node], total_matches: usize, offset: usize) -> String {
     if shown.is_empty() {
         return if total_matches == 0 {
             "no matches".to_string()
@@ -105,11 +115,10 @@ fn render(shown: &[&Node], total_matches: usize) -> String {
             )
         })
         .collect();
-    let omitted = total_matches - shown.len();
+    let next = offset + shown.len();
+    let omitted = total_matches - next;
     if omitted > 0 {
-        lines.push(format!(
-            "... and {omitted} more (raise `limit`/`max_tokens` to see them)"
-        ));
+        lines.push(format!("... and {omitted} more (offset={next})"));
     }
     lines.join("\n")
 }
