@@ -639,7 +639,8 @@ fn build_embedder(
         Some("bge") => {
             #[cfg(feature = "vector-bge")]
             {
-                let dir = crate::vector_bge::bge_model_dir(crate::vector_bge::BGE_SMALL_EN_V1_5);
+                let dir = crate::vector_bge::bge_model_dir(crate::vector_bge::BGE_SMALL_EN_V1_5)
+                    .map_err(StorageError::Backend)?;
                 let embedder = weave_graph_store_sqlite::BgeEmbeddingProvider::load(
                     &dir.join("config.json"),
                     &dir.join("tokenizer.json"),

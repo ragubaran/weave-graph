@@ -1096,13 +1096,15 @@ fn vector_cmd_pull_bge_model(
 #[cfg(feature = "vector-bge")]
 fn vector_cmd_status() {
     let name = crate::vector_bge::BGE_SMALL_EN_V1_5;
-    let dir = crate::vector_bge::bge_model_dir(name);
     let status = if crate::vector_bge::bge_available(name) {
         "downloaded"
     } else {
         "not downloaded"
     };
-    println!("{name}: {status} ({})", dir.display());
+    match crate::vector_bge::bge_model_dir(name) {
+        Ok(dir) => println!("{name}: {status} ({})", dir.display()),
+        Err(e) => println!("{name}: {status} ({e})"),
+    }
 }
 
 #[cfg(feature = "slm")]

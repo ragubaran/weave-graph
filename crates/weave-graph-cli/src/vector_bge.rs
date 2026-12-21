@@ -29,15 +29,19 @@ pub(crate) const BGE_SMALL_EN_V1_5_ASSETS: [BgeAsset; 3] = [
     },
 ];
 
-/// `$XDG_CACHE_HOME/weave/bge/<model>/` — the same cache root
-/// `slm::models_dir` builds on, but BGE's 3 named files live in their
-/// own subtree rather than beside single-file GGUF models.
-pub(crate) fn bge_model_dir(model_name: &str) -> PathBuf {
+/// `$XDG_CACHE_HOME/weave/bge/<model>/`. Unlike `slm::models_dir`, this
+/// never falls back to the world-writable shared temp directory: with no
+/// per-user cache root resolvable, pulling a model is refused outright
+/// rather than writing into `/tmp`, where another local user could plant
+/// a symlink at the predictable path first.
+pub(crate) fn bge_model_dir(model_name: &str) -> Result<PathBuf, String> {
     let base = std::env::var("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("weave").join("bge").join(model_name)
+        .map_err(|_| {
+            "cannot resolve a per-user cache directory: set XDG_CACHE_HOME or HOME".to_string()
+        })?;
+    Ok(base.join("weave").join("bge").join(model_name))
 }
 
 /// Same digest as `slm::sha256_file`, duplicated rather than shared: that
@@ -53,8 +57,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn bge_available(model_name: &str) -> bool {
+    let Ok(dir) = bge_model_dir(model_name) else {
+        return false;
+    };
     BGE_SMALL_EN_V1_5_ASSETS.iter().all(|asset| {
-        let path = bge_model_dir(model_name).join(asset.file_name);
+        let path = dir.join(asset.file_name);
         path.is_file()
             && std::fs::metadata(&path)
                 .map(|m| m.len() > 0)
@@ -62,42 +69,75 @@ pub(crate) fn bge_available(model_name: &str) -> bool {
     })
 }
 
+/// Creates `dir` if needed and confirms it is a real, private directory
+/// before anything is downloaded into it — not a symlink an attacker
+/// planted at this predictable cache path ahead of us (`symlink_metadata`,
+/// unlike `metadata`, does not follow a symlink to judge it). `chmod 0700`
+/// doubles as an ownership check on Unix: it fails outright if the
+/// directory already existed and we don't own it.
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let meta =
+        std::fs::symlink_metadata(dir).map_err(|e| format!("checking {}: {e}", dir.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!(
+            "{} is not a plain directory; refusing to use it",
+            dir.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("restricting permissions on {}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
 /// Downloads one asset via `curl` (the one subprocess use for network
-/// I/O — no HTTP client is linked into any crate, same as `slm::pull_model`)
-/// to `<dest>.part`, verifies the caller's expected sha256, then atomically
-/// renames into place.
+/// I/O — no HTTP client is linked into any crate, same as
+/// `slm::pull_model`) into an unpredictable, securely-created temp file in
+/// `dest`'s own directory (so the final rename stays on one filesystem and
+/// is atomic), verifies the caller's expected sha256, then persists it.
+/// Never writes through a predictable path another process could symlink
+/// ahead of us — `tempfile` creates with a random name and restrictive
+/// permissions, unlike a fixed `<dest>.part`.
 pub(crate) fn pull_asset(url: &str, expected_sha256: &str, dest: &Path) -> Result<(), String> {
     if expected_sha256.len() != 64 || !expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!(
             "--sha256 must be a 64-char hex digest, got {expected_sha256}"
         ));
     }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("failed to create cache dir: {e}"))?;
-    }
-    let partial = PathBuf::from(format!("{}.part", dest.display()));
+    let dir = dest
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", dest.display()))?;
+    ensure_private_dir(dir)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".weave-bge-")
+        .tempfile_in(dir)
+        .map_err(|e| format!("creating a temp file in {}: {e}", dir.display()))?;
     let output = Command::new("curl")
         .args(["-fL", "--retry", "3", "-o"])
-        .arg(&partial)
+        .arg(temp.path())
         .arg(url)
         .output()
         .map_err(|e| format!("curl spawn failed (is curl installed?): {e}"))?;
     if !output.status.success() {
-        let _ = std::fs::remove_file(&partial);
         return Err(format!(
             "download failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let actual = sha256_file(&partial)?;
+    let actual = sha256_file(temp.path())?;
     if actual != expected_sha256.to_lowercase() {
-        let _ = std::fs::remove_file(&partial);
         return Err(format!(
             "checksum mismatch: expected {expected_sha256}, downloaded {actual} — file removed"
         ));
     }
-    std::fs::rename(&partial, dest).map_err(|e| format!("install failed: {e}"))
+    temp.persist(dest)
+        .map_err(|e| format!("installing to {}: {e}", dest.display()))?;
+    Ok(())
 }
 
 /// Pulls all three `bge-small-en-v1.5` assets, each against its own
@@ -109,7 +149,7 @@ pub(crate) fn pull_bge_small_en_v1_5(
     sha256_tokenizer: &str,
     sha256_model: &str,
 ) -> Result<PathBuf, String> {
-    let dir = bge_model_dir(BGE_SMALL_EN_V1_5);
+    let dir = bge_model_dir(BGE_SMALL_EN_V1_5)?;
     let shas = [sha256_config, sha256_tokenizer, sha256_model];
     for (asset, sha) in BGE_SMALL_EN_V1_5_ASSETS.iter().zip(shas) {
         pull_asset(asset.url, sha, &dir.join(asset.file_name))?;
