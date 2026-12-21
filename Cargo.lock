@@ -4053,6 +4053,7 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.20",
+ "toml",
  "weave-graph-core",
  "weave-graph-parse",
  "weave-graph-store-sqlite",

@@ -108,6 +108,11 @@ pub struct McpHandler {
     /// never pays for one.
     csr: RefCell<Option<CsrGraph>>,
     weave_dir: Option<std::path::PathBuf>,
+    /// The repo's own `.weave/config.toml` — distinct from `weave_dir`,
+    /// which is the *storage* location and can be relocated (`WEAVE_HOME`,
+    /// `[storage] home`) away from the repo root config always lives under.
+    #[cfg(feature = "vector")]
+    vector_config_path: Option<std::path::PathBuf>,
     /// `Some` = file-backed (reload enabled); `None` = in-memory (never reloads).
     db_path: Option<std::path::PathBuf>,
     read_only: bool,
@@ -134,6 +139,8 @@ impl McpHandler {
             storage: RefCell::new(storage),
             csr: RefCell::new(None),
             weave_dir: None,
+            #[cfg(feature = "vector")]
+            vector_config_path: None,
             db_path: None,
             read_only: false,
             last_mtime: RefCell::new(None),
@@ -173,6 +180,8 @@ impl McpHandler {
             storage: RefCell::new(storage),
             csr: RefCell::new(None),
             weave_dir: None,
+            #[cfg(feature = "vector")]
+            vector_config_path: None,
             db_path: Some(db_path.to_path_buf()),
             read_only,
             last_mtime: RefCell::new(last_mtime),
@@ -218,6 +227,17 @@ impl McpHandler {
     /// caller and test is unaffected.
     pub fn with_weave_dir(mut self, weave_dir: std::path::PathBuf) -> Self {
         self.weave_dir = Some(weave_dir);
+        self
+    }
+
+    /// Points `weave_search_semantic` at the repo's own
+    /// `.weave/config.toml` so it honors the configured `[vector]`
+    /// provider instead of always mocking. A no-op builder when never
+    /// called, so an in-memory/test server keeps its old always-mock
+    /// fallback.
+    #[cfg(feature = "vector")]
+    pub fn with_vector_config_path(mut self, config_path: std::path::PathBuf) -> Self {
+        self.vector_config_path = Some(config_path);
         self
     }
 
@@ -1149,6 +1169,7 @@ impl McpHandler {
             &*self.storage.borrow(),
             crate::tools::SemanticSearchArgs { query, limit },
             visible,
+            self.vector_config_path.as_deref(),
         ) {
             Ok(hits) => hits,
             Err(e) => return CallToolResult::err(format!("error: {e}")),

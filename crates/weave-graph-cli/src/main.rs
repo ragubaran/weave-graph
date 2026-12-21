@@ -2194,6 +2194,12 @@ fn cmd_serve(
         .with_weave_dir(data_dir.path.clone());
     #[cfg(not(feature = "watch"))]
     let handler = McpHandler::open_with_mode(&db_path, data_dir.on_network_fs)?;
+    // `.weave/config.toml` lives under the repo root always, unlike
+    // `data_dir`/`weave_dir` above, which `[storage] home`/`WEAVE_HOME`
+    // can relocate away from it — so `weave_search_semantic` reads config
+    // from here, not from `weave_dir`.
+    #[cfg(feature = "vector")]
+    let handler = handler.with_vector_config_path(root.join(".weave").join("config.toml"));
     // One identity per server session, matching this handler's
     // existing "one long-lived process, one config" model — the same
     // guard `weave query`/`report`/`export` build from `--as <subject>`.
