@@ -1,10 +1,10 @@
 # Multi-Channel Release & Automation Specification (`release.md`)
 
 > **Document ID**: `release.md`  
-> **Topic**: Release Pipeline Specification — Automated GitHub Releases (`v1.0.1` Active) & Manual Future Ecosystem Runbooks (Homebrew, crates.io, npm, PyPI)  
+> **Topic**: Release Pipeline Specification — Automated GitHub Releases (`v1.0.2` Active) & Manual Future Ecosystem Runbooks (Homebrew, crates.io, npm, PyPI)  
 > **Target Binaries**: `weave` (`--features team`) and `weave-custom` (`--features custom`)  
-> **Crates**: `weave-graph-*` (workspace crates at `v1.0.1`)  
-> **Current Live Status (`v1.0.1`)**: **GitHub Releases is active and automated** via `.github/workflows/release.yml` (publishing 12 cross-platform binary archives + `SHA256SUMS.txt` at [`releases/tag/v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)). The Homebrew tap (§2), crates.io (§3), npm (§4), and PyPI (§5) sections below are **planned manual/future runbooks** and are not currently published registries.
+> **Crates**: `weave-graph-*` (workspace crates at `v1.0.2`)  
+> **Current Live Status (`v1.0.2`)**: **GitHub Releases is active and automated** via `.github/workflows/release.yml` (publishing 12 cross-platform binary archives + `SHA256SUMS.txt`, signed build provenance, and a Sigstore signature per archive, at [`releases/tag/v1.0.2`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2); prior release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1) remains published). The Homebrew tap (§2), crates.io (§3), npm (§4), and PyPI (§5) sections below are **planned manual/future runbooks** and are not currently published registries.
 
 ---
 

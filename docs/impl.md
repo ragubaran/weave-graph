@@ -1,7 +1,7 @@
 # Weave Graph (`weave`): Engineering Roadmap & Milestone Delivery Tracker
 
 > **Document Role**: Engineering Roadmap & Release Gate Tracker (Product Management)  
-> **Production Release Baseline**: [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1) (12 cross-platform binary archives + `SHA256SUMS.txt`)  
+> **Production Release Baseline**: [`v1.0.2`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2) (12 cross-platform binary archives + `SHA256SUMS.txt`, signed build provenance + Sigstore `cosign` signature per archive; prior release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1))  
 > **Business & Functional Specification**: [`docs/plan.md`](plan.md) (synchronized 1-to-1 across Phases 1–19)  
 > **Empirical Performance & Profiling Report**: [`docs/performancev1.md`](performancev1.md) · **Issue & Deferred Register**: [`docs/issues.md`](issues.md)
 

@@ -1,5 +1,34 @@
 # Release Notes
 
+## `v1.0.2` — Signed Build Provenance & Sigstore Release Signing
+
+**Published Release**: [GitHub Release `v1.0.2`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2) (`release/v1.0.2` branch, 12 cross-platform binary archives + `SHA256SUMS.txt`).
+
+### 1. Release Pipeline Hardening (P19.10)
+
+- **Signed Build Provenance**: `.github/workflows/release.yml`'s `publish-release` job now runs `actions/attest-build-provenance` over every published `.tar.gz`/`.zip`, producing a SLSA v1 provenance attestation per archive, verifiable with `gh attestation verify <archive> --repo ragubaran/weave-graph`.
+- **Keyless Sigstore Signing**: Each archive is also signed with `cosign sign-blob --yes --bundle <archive>.sigstore.json`, verifiable with `cosign verify-blob` against the GitHub Actions OIDC identity (commands in [`docs/release.md`](../release.md)). Both commands were run against the real `v1.0.2` release and passed.
+- **Pinned Third-Party Actions**: `sigstore/cosign-installer`, `actions/attest-build-provenance`, and `softprops/action-gh-release` are now pinned to full commit SHAs (tag kept as a trailing comment), closing a security-review finding on the unpinned installer.
+- **Idempotent `release/<tag>` Branch Creation**: `prepare-tag` now always checks for and pushes a `release/<tag>` branch regardless of how the tag arrived (manual tag push, not just `workflow_dispatch`), fixing a gap found while releasing `v1.0.2`.
+
+### 2. Binary Size Re-Measurement (`v1.0.2` vs `v1.0.1`)
+
+No indexing, query, or MCP code changed in this release — only CI/release tooling. Real re-measurements on the same build host show small, expected growth from new CI steps and no code size change:
+
+- `weave-core` (`--no-default-features`): **`12.98 MiB`** (`13,611,056` B; `v1.0.1`: `12.84 MiB`)
+- `weave` (`--no-default-features --features team`): **`13.68 MiB`** (`14,346,344` B; `v1.0.1`: `13.45 MiB`)
+- `weave-custom` (`--no-default-features --features custom`): **`14.14 MiB`** (`14,831,464` B; `v1.0.1`: `13.89 MiB`)
+- `weave` (published, Cargo defaults on): **`44.55 MiB`** (`46,717,768` B; `v1.0.1`: `44.51 MiB`)
+- `weave-custom` (published, Cargo defaults on): **`45.02 MiB`** (`47,202,504` B; `v1.0.1`: `44.95 MiB`)
+
+All deltas are well inside the `< 15 MiB` core / `< 50 MiB` extended CI-gated budgets (P19.8).
+
+### 3. MCP Benchmark Note
+
+Re-running `scripts/pipeline_rss.sh`'s 500k-symbol MCP session shows `24 MiB` peak RSS / `~25 ms` avg query latency, up from `v1.0.1`'s documented `13 MiB` / `~3 ms`. This is **not a regression**: Phase 18 (P18.11) changed `weave_impact_radius`'s default `direction` from `callees` to `callers` to match `weave blast`'s semantics, and `callers` is an unbounded-depth BFS (already documented as PERF-G21). Re-running the same session with an explicit `"direction":"callees"` argument reproduces the original `13 MiB` / `~3 ms` numbers exactly.
+
+---
+
 ## `v1.0.1` — Multi-Core Spill Indexing, Bounded Fan-Out, Contentless-Delete FTS5, Risk-Scored PR Review, SCIP Import, AI-Code Verification & Pluggable Code Hygiene
 
 **Published Release**: [GitHub Release `v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1) (`release/v1.0.1` branch, 12 cross-platform binary archives + `SHA256SUMS.txt`).
