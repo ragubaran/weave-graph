@@ -408,12 +408,13 @@ weave sync push [--signature <sig> | --provenance-key-file <path> [--provenance-
 Risk-scored, consolidated PR review artifact (`impl.md` §13 Phase 11 — all eleven milestones done): reuses `weave blast`'s own diff/traversal for a deterministic risk header, then aggregates `check-contracts`-style contract drift, `policy lint` violations, and `weave verify`'s phantom-symbol check into one severity-ranked findings list.
 
 ```bash
-weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>] [--direction callers|callees|both] [--fail-on blocker|warning|info|never] [--waive <finding-id>]... [--reason <text>] [--stack-base <ref>|auto] [--lane <ref>]... [--check-remote] [--history [<n>]] [--path <dir>]
+weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>] [--direction callers|callees|both] [--fail-on blocker|warning|info|never] [--waive <finding-id>]... [--reason <text>] [--stack-base <ref>|auto] [--lane <ref>]... [--check-remote] [--hygiene] [--history [<n>]] [--path <dir>]
 ```
 
 - `--base <ref>`, `--format` (now including `html`), `--out`, `--depth`, `--direction`: identical to `weave blast` above (same underlying `blast::compute`). `--base` is required unless `--history` is passed.
 - `--format html`: renders the exact same content as `--format md` into one self-contained static HTML file — no server, no browser auto-launch, no network call.
 - `--check-remote`: opt-in only (no network call without this flag) — runs a single scoped `git fetch origin <base>` (only `<base>`'s new commits arrive, nothing of this branch's own diff crosses the wire) and flags the report if the local `--base` is behind (`"stale_base": true` + `"stale_base_commits_behind": N` in JSON; a markdown/HTML banner).
+- `--hygiene` (feature: `hygiene`): runs the AST + SimHash code-hygiene scorer over changed files and folds its squiggle findings into the same severity-ranked list, each id prefixed `hygiene-`.
 - `--history [<n>]` (default 20 when passed with no value): lists past `weave pr-review` runs read-only, newest first, from `.weave/graph.db`, instead of scoring a new one — skips `--base` and all diff/git work entirely.
 - `--fail-on <blocker|warning|info|never>` _(default: `blocker`)_: minimum finding severity that exits non-zero. `never` never fails the command regardless of findings.
 - `--waive <finding-id>` (repeatable) + `--reason <text>` (mandatory once `--waive` is passed): marks a finding waived by its exact printed id (e.g. `policy:disallow:src/ui->src/db`, `oversized-blast-radius`, `contract:<provider-label>`) — reuses the same waiver mechanism as `weave blast --skip`/`check-contracts --allow-drift`/`policy lint --waive`. Waiving a `blocker`-severity finding requires the `"allow-drift"` RBAC role when `--features rbac` is compiled in and `[rbac.users]` grants that role to anyone (see `--as <subject>` under `weave blast` above); waiving `warning`/`info` findings never requires RBAC.
