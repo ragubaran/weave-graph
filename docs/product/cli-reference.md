@@ -327,6 +327,17 @@ weave slm review-rules [--confirm <idx>] [--reject <idx>] [--path <dir>]
 weave journal [--since <ref>] [--path <dir>]
 ```
 
+### `weave vector` (feature: `vector-bge`, held by product decision — see `docs/plan.md` Phase 8)
+
+Downloads and reports on the offline `BAAI/bge-small-en-v1.5` embedding provider's local files; selecting it still requires setting `[vector] provider = "bge"` in `.weave/config.toml` (§11 in the Configuration Reference).
+
+```bash
+weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>
+weave vector status
+```
+
+- Each of the three files (`config.json`, `tokenizer.json`, `model.safetensors`) is downloaded only after its own explicit `--sha256-*` checksum is supplied — unverified weights are refused, same discipline as `weave slm pull`.
+
 ### `weave hygiene` (feature: `hygiene`)
 
 Evaluates Tree-sitter AST code-hygiene metrics and 40-dimensional SimHash duplicate-block detection, attributing findings (`squiggles`) to indexed symbols.
@@ -438,7 +449,7 @@ weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>
 | **Always available**    | `mode`               | `mode = "single"` or `"multiple"`                                                                                                                                             |
 |                         | `[storage]`          | `home = "/path/to/vault"` (also settable via `WEAVE_HOME`)                                                                                                                    |
 | **Standard** (`team`)   | `[federation]`       | `linked_repos = ["../repo-b"]`, `staleness_policy = "strict"` (`warn`/`strict`/`ignore`)                                                                                      |
-|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes)                                                                                        |
+|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes); `provider = "bge"` (feature `vector-bge`, held by product decision) selects the real offline BGE provider instead |
 |                         | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
 |                         | `[report]` / `[viz]` | `format = "all"`, `auto_open = false`, `report_type = "static"`                                                                                                               |
 | **Optional add-ons**    | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |

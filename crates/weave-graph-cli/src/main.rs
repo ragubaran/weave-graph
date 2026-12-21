@@ -48,6 +48,8 @@ mod storage_location;
 mod sync;
 #[cfg(feature = "otel")]
 mod traces;
+#[cfg(feature = "vector-bge")]
+mod vector_bge;
 #[cfg(feature = "federation")]
 mod verify;
 #[cfg(feature = "viz")]
@@ -411,6 +413,11 @@ enum Commands {
         #[command(subcommand)]
         action: SlmAction,
     },
+    /// Offline embedding model management (feature: vector-bge)
+    Vector {
+        #[command(subcommand)]
+        action: VectorAction,
+    },
     /// Synthesize git diff + graph delta into a changelog (feature: slm)
     Journal {
         #[arg(long)]
@@ -621,6 +628,26 @@ enum SlmAction {
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum VectorAction {
+    /// Download BAAI/bge-small-en-v1.5 (config.json, tokenizer.json,
+    /// model.safetensors) into $XDG_CACHE_HOME/weave/bge/, verifying each
+    /// file's publisher sha256 (never auto-upgrade a model)
+    PullBgeModel {
+        /// 64-char hex digest for config.json
+        #[arg(long)]
+        sha256_config: String,
+        /// 64-char hex digest for tokenizer.json
+        #[arg(long)]
+        sha256_tokenizer: String,
+        /// 64-char hex digest for model.safetensors
+        #[arg(long)]
+        sha256_model: String,
+    },
+    /// Report whether the bge-small-en-v1.5 model files are downloaded
+    Status,
 }
 
 /// Reports a command's failure exactly as `main` would have printed the
@@ -968,6 +995,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         #[cfg(not(feature = "slm"))]
         Commands::Slm { .. } => feature_not_compiled("weave slm", "slm"),
+        #[cfg(feature = "vector-bge")]
+        Commands::Vector { action } => match action {
+            VectorAction::PullBgeModel {
+                sha256_config,
+                sha256_tokenizer,
+                sha256_model,
+            } => vector_cmd_pull_bge_model(&sha256_config, &sha256_tokenizer, &sha256_model)?,
+            VectorAction::Status => vector_cmd_status(),
+        },
+        #[cfg(not(feature = "vector-bge"))]
+        Commands::Vector { .. } => feature_not_compiled("weave vector", "vector-bge"),
         #[cfg(feature = "slm")]
         Commands::Journal { since, path } => journal::cmd_journal(&path, since.as_deref())?,
         #[cfg(not(feature = "slm"))]
@@ -1037,6 +1075,34 @@ fn slm_cmd_pull(model: &str, sha256: &str) -> Result<(), Box<dyn std::error::Err
     crate::slm::pull_model(spec, sha256, &dest)?;
     println!("✓ installed {} to {}", spec.name, dest.display());
     Ok(())
+}
+
+#[cfg(feature = "vector-bge")]
+fn vector_cmd_pull_bge_model(
+    sha256_config: &str,
+    sha256_tokenizer: &str,
+    sha256_model: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir =
+        crate::vector_bge::pull_bge_small_en_v1_5(sha256_config, sha256_tokenizer, sha256_model)?;
+    println!(
+        "✓ installed {} to {}\nset `vector.provider = \"bge\"` in .weave/config.toml, then reindex",
+        crate::vector_bge::BGE_SMALL_EN_V1_5,
+        dir.display()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "vector-bge")]
+fn vector_cmd_status() {
+    let name = crate::vector_bge::BGE_SMALL_EN_V1_5;
+    let dir = crate::vector_bge::bge_model_dir(name);
+    let status = if crate::vector_bge::bge_available(name) {
+        "downloaded"
+    } else {
+        "not downloaded"
+    };
+    println!("{name}: {status} ({})", dir.display());
 }
 
 #[cfg(feature = "slm")]

@@ -623,19 +623,57 @@ fn stream_vector_chunks(
     })
 }
 
-/// Item 4 of the §7 roadmap verification pass: no real `EmbeddingProvider`
-/// ships yet, so without this opt-in, `vec_chunks` population is skipped —
-/// avoiding real indexing cost (RSS, wall-clock, disk) for placeholder FNV
-/// hashes nothing queries by default. See `config::read_vector_allow_mock`.
+/// Selects the configured `EmbeddingProvider`, or `None` to skip
+/// `vec_chunks` population entirely (the historical default: item 4 of
+/// the §7 roadmap verification pass avoided paying real indexing cost
+/// for placeholder FNV hashes nothing queries by default). `vector.provider
+/// = "bge"` (feature `vector-bge`) selects the real offline BGE provider;
+/// `vector.allow_mock = true` with no `provider` set keeps the old
+/// `MockEmbeddingProvider` opt-in. See `config::read_vector_provider` /
+/// `read_vector_allow_mock`.
+#[cfg(feature = "vector")]
+fn build_embedder(
+    config_path: &Path,
+) -> Result<Option<Box<dyn weave_graph_core::embedding::EmbeddingProvider>>, StorageError> {
+    match crate::config::read_vector_provider(config_path).as_deref() {
+        Some("bge") => {
+            #[cfg(feature = "vector-bge")]
+            {
+                let dir = crate::vector_bge::bge_model_dir(crate::vector_bge::BGE_SMALL_EN_V1_5);
+                let embedder = weave_graph_store_sqlite::BgeEmbeddingProvider::load(
+                    &dir.join("config.json"),
+                    &dir.join("tokenizer.json"),
+                    &dir.join("model.safetensors"),
+                )
+                .map_err(|e| StorageError::Backend(format!("loading bge provider: {e}")))?;
+                Ok(Some(Box::new(embedder)))
+            }
+            #[cfg(not(feature = "vector-bge"))]
+            {
+                Err(StorageError::Backend(
+                    "vector.provider = \"bge\" needs weave built with --features vector-bge"
+                        .to_string(),
+                ))
+            }
+        }
+        Some(other) => Err(StorageError::Backend(format!(
+            "unknown vector.provider {other:?} (expected \"bge\")"
+        ))),
+        None if crate::config::read_vector_allow_mock(config_path) => Ok(Some(Box::new(
+            weave_graph_core::embedding::MockEmbeddingProvider::new(),
+        ))),
+        None => Ok(None),
+    }
+}
+
 #[cfg(feature = "vector")]
 fn rebuild_vector_index(root: &Path, storage: &SqliteStorage) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
-    if !crate::config::read_vector_allow_mock(&config_path) {
+    let Some(embedder) = build_embedder(&config_path)? else {
         return Ok(());
-    }
+    };
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
-    let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
-    storage.rebuild_vector_index_streaming(&embedder, |insert| {
+    storage.rebuild_vector_index_streaming(embedder.as_ref(), |insert| {
         stream_vector_chunks(root, &excluded_paths, insert, |f| {
             storage.for_each_node_by_path(f)
         })
@@ -649,12 +687,11 @@ fn update_vector_index(
     paths: &[String],
 ) -> Result<(), StorageError> {
     let config_path = root.join(".weave").join("config.toml");
-    if !crate::config::read_vector_allow_mock(&config_path) {
+    let Some(embedder) = build_embedder(&config_path)? else {
         return Ok(());
-    }
+    };
     let excluded_paths = crate::config::read_vector_exclude(&config_path);
-    let embedder = weave_graph_core::embedding::MockEmbeddingProvider::new();
-    storage.upsert_vector_index_streaming(&embedder, |insert| {
+    storage.upsert_vector_index_streaming(embedder.as_ref(), |insert| {
         stream_vector_chunks(root, &excluded_paths, insert, |f| {
             storage.for_each_node_in_paths(paths, f)
         })

@@ -1,0 +1,121 @@
+//! `vector-bge` feature: downloads and verifies the three local files
+//! `BgeEmbeddingProvider` needs (`config.json`, `tokenizer.json`,
+//! `model.safetensors`), mirroring `slm.rs`'s `pull_model` discipline —
+//! no auto-fetch, and no hardcoded "known good" checksum baked into this
+//! binary: the caller supplies the publisher's sha256 for every file.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub(crate) const BGE_SMALL_EN_V1_5: &str = "bge-small-en-v1.5";
+
+pub(crate) struct BgeAsset {
+    pub(crate) file_name: &'static str,
+    pub(crate) url: &'static str,
+}
+
+pub(crate) const BGE_SMALL_EN_V1_5_ASSETS: [BgeAsset; 3] = [
+    BgeAsset {
+        file_name: "config.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/config.json",
+    },
+    BgeAsset {
+        file_name: "tokenizer.json",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/tokenizer.json",
+    },
+    BgeAsset {
+        file_name: "model.safetensors",
+        url: "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/model.safetensors",
+    },
+];
+
+/// `$XDG_CACHE_HOME/weave/bge/<model>/` — the same cache root
+/// `slm::models_dir` builds on, but BGE's 3 named files live in their
+/// own subtree rather than beside single-file GGUF models.
+pub(crate) fn bge_model_dir(model_name: &str) -> PathBuf {
+    let base = std::env::var("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("weave").join("bge").join(model_name)
+}
+
+/// Same digest as `slm::sha256_file`, duplicated rather than shared: that
+/// function lives behind `#[cfg(feature = "slm")]`, and `vector-bge` must
+/// not implicitly require the `slm` feature too (Core Invariant 8, feature
+/// isolation).
+fn sha256_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub(crate) fn bge_available(model_name: &str) -> bool {
+    BGE_SMALL_EN_V1_5_ASSETS.iter().all(|asset| {
+        let path = bge_model_dir(model_name).join(asset.file_name);
+        path.is_file()
+            && std::fs::metadata(&path)
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+    })
+}
+
+/// Downloads one asset via `curl` (the one subprocess use for network
+/// I/O — no HTTP client is linked into any crate, same as `slm::pull_model`)
+/// to `<dest>.part`, verifies the caller's expected sha256, then atomically
+/// renames into place.
+pub(crate) fn pull_asset(url: &str, expected_sha256: &str, dest: &Path) -> Result<(), String> {
+    if expected_sha256.len() != 64 || !expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "--sha256 must be a 64-char hex digest, got {expected_sha256}"
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("failed to create cache dir: {e}"))?;
+    }
+    let partial = PathBuf::from(format!("{}.part", dest.display()));
+    let output = Command::new("curl")
+        .args(["-fL", "--retry", "3", "-o"])
+        .arg(&partial)
+        .arg(url)
+        .output()
+        .map_err(|e| format!("curl spawn failed (is curl installed?): {e}"))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!(
+            "download failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let actual = sha256_file(&partial)?;
+    if actual != expected_sha256.to_lowercase() {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!(
+            "checksum mismatch: expected {expected_sha256}, downloaded {actual} — file removed"
+        ));
+    }
+    std::fs::rename(&partial, dest).map_err(|e| format!("install failed: {e}"))
+}
+
+/// Pulls all three `bge-small-en-v1.5` assets, each against its own
+/// explicit checksum. Stops at the first failure — a partially pulled
+/// model directory is never treated as available (`bge_available`
+/// checks every file).
+pub(crate) fn pull_bge_small_en_v1_5(
+    sha256_config: &str,
+    sha256_tokenizer: &str,
+    sha256_model: &str,
+) -> Result<PathBuf, String> {
+    let dir = bge_model_dir(BGE_SMALL_EN_V1_5);
+    let shas = [sha256_config, sha256_tokenizer, sha256_model];
+    for (asset, sha) in BGE_SMALL_EN_V1_5_ASSETS.iter().zip(shas) {
+        pull_asset(asset.url, sha, &dir.join(asset.file_name))?;
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests;
