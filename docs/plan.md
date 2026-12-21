@@ -153,7 +153,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 16** | Long-Tail Language Fallback Tier | Standard, Custom | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
 | **Phase 17** | Deterministic Security for AI-Generated Code | Custom (`pr-review`, `policy-lint`) | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
 | **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Standard, Custom | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **Delivered** |
-| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Standard, Custom + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that suppresses standard-library noise, smaller indexes on repositories with large data files (delivered); honestly measured and gated release archives, and agent skill files for weave's own workflows (still planned) | **In Progress** |
+| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Standard, Custom + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that suppresses standard-library noise, smaller indexes on repositories with large data files, honestly measured and gated release archives, agent skill files for weave's own workflows, and signed build provenance for release archives | **Delivered (`v1.0.2`)** |
 
 ---
 
@@ -262,7 +262,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
   - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall when first measured, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). The gaps they found were root-caused in Phase 19: Rust calls inside macro arguments (`format!`, `assert!`, `assert_eq!`) are never recorded, which explains both phantom-check misses and every test-selection miss (an earlier "same-file multi-caller" diagnosis was wrong), and Rust imports from sibling workspace crates are treated as external.
   - **Built, not run**: `scripts/eval_agent_adoption.py` (P18.17), a manual, billed agent-adoption protocol. Its MCP plumbing was verified live at zero cost; running the actual model comparison needs live, billed calls, so it stays out of CI and is deferred by choice. Details in [`performancev1.md`](performancev1.md) §10.6.
 
-### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(In Progress)*
+### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(Delivered)*
 - **Business Goal**: Fix the measured accuracy and footprint gaps behind Phase 18's evaluations before building more on the graph, and give agents ready-made workflows for weave's own tools. No improvement is claimed until the Phase 18 evaluations are re-run after the change.
 - **Functional Scope**:
   - **Call-graph accuracy** *(delivered, 2026-12-19)*:
@@ -277,10 +277,10 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
     - The generated `coverage.json` is no longer tracked.
     - Measured on this repository's own index: `41.77 MiB → 7.01 MiB` (`-83%`), with the pathological file still physically present.
   - **Robustness** *(delivered, 2026-12-20)*: `weave index` no longer aborts on deeply nested generated source (it crashed `rust-lang/rust` and `llvm/llvm-project`); parsing runs on 256 MiB stacks.
-  - **Release artifacts** *(size claims corrected 2026-12-20; CI gate still planned)*:
+  - **Release artifacts** *(delivered)*:
     - CI measures and gates the exact configurations that ship (Cargo defaults on) against the `< 50 MiB` extended target, and every size claim names its artifact.
-    - Signed build provenance for release archives.
-    - Per-language grammar features, pending a product decision on default contents.
+    - Signed build provenance and a keyless Sigstore signature for every release archive, verified against the real `v1.0.2` release.
+    - Per-language grammar features: `lang-extended` split into 21 independent Cargo features, same defaults — a from-source build can now trim languages it doesn't need.
   - **Agent workflow skills** (ideas from a prior-art review of an agent-skills repository): skill files for explore, change, review and verify that branch on `weave verify`'s `pass`/`fail`/`incomplete` exit codes and name the edition they need, checked by a test against the real CLI; a listing of what a file can call before an agent writes the call; an untested-change finding in `weave pr-review`. Solver-backed refactor-equivalence proofs were considered and not adopted.
   - **Performance investigations**: real-repository memory against Core Invariant 4 (`kubernetes` exceeds 80 MiB at 211,159 symbols while the synthetic 500k gate passes), and the `callers` vs. `callees` latency asymmetry on `torvalds/linux`.
   - **Baseline**: [`performancev1.md`](performancev1.md) §11; issue IDs in [`issues.md`](issues.md#phase-19-findings-2026-12-18); milestones P19.1–P19.18 in [`impl.md`](impl.md) §19.
