@@ -1,9 +1,22 @@
 use weave_graph_core::{CsrGraph, Node, NodeId, Storage};
 
-use crate::tools::{ImpactRadiusArgs, ImpactRadiusResult, resolve_symbol};
+use crate::tools::{ImpactDirection, ImpactRadiusArgs, ImpactRadiusResult, resolve_symbol};
+
+/// Compact CSR indices reached from `root` in `direction`, root included.
+/// `Callers` transposes the CSR once per call, which is fine for one
+/// symbol and is why multi-symbol callers batch their seeds instead.
+fn reached_indices(csr: &CsrGraph, root: NodeId, direction: ImpactDirection) -> Vec<u32> {
+    let callees = || csr.reachable_within(root, u32::MAX);
+    let callers = || csr.callers_within(root, u32::MAX);
+    match direction {
+        ImpactDirection::Callees => callees().iter().collect(),
+        ImpactDirection::Callers => callers().iter().collect(),
+        ImpactDirection::Both => (callees() | callers()).iter().collect(),
+    }
+}
 
 /// Topological blast radius for a proposed change to `symbol`.
-/// Returns every outbound-reachable node (full BFS, no depth cap).
+/// Returns every node reachable in `args.direction` (full BFS, no depth cap).
 /// CSR `reachable_within` uses a RoaringBitmap visited set — cycle-safe.
 ///
 /// `mask` is the query-layer RBAC hook (`weave_graph_core::rbac`). When
@@ -58,10 +71,10 @@ fn weave_impact_radius_masked(
         }
     };
 
-    let reached = csr.reachable_within(root_id, u32::MAX);
+    let reached = reached_indices(csr, root_id, args.direction);
     let impacted: Vec<&Node> = reached
         .iter()
-        .filter_map(|idx| nodes.get(idx as usize))
+        .filter_map(|&idx| nodes.get(idx as usize))
         .filter(|n| n.id != root_id)
         .collect();
 
@@ -110,10 +123,10 @@ fn weave_impact_radius_unmasked(
         }
     };
 
-    let reached = csr.reachable_within(root_id, u32::MAX);
+    let reached = reached_indices(csr, root_id, args.direction);
     let impacted: Vec<Node> = reached
         .iter()
-        .filter_map(|idx| csr.id_of_index(idx))
+        .filter_map(|&idx| csr.id_of_index(idx))
         .filter(|&id| id != root_id)
         .filter_map(|id| storage.get_node(id).ok().flatten())
         .collect();
@@ -125,6 +138,25 @@ fn weave_impact_radius_unmasked(
             storage.all_edges().unwrap_or_default(),
         )
     })
+}
+
+fn grouped_by_file(header: &str, listed: &[&Node], more: Option<&str>) -> String {
+    let mut groups: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for node in listed {
+        groups
+            .entry(node.path.as_str())
+            .or_default()
+            .push(format!("{}:{}", node.symbol, node.line_start));
+    }
+    let mut lines = vec![header.to_string()];
+    lines.extend(
+        groups
+            .iter()
+            .map(|(path, entries)| format!("  {path}: {}", entries.join(", "))),
+    );
+    lines.extend(more.map(str::to_string));
+    lines.join("\n")
 }
 
 /// Shared tiered rendering (full → per-file → module summary), identical
@@ -141,30 +173,45 @@ fn render(
 ) -> ImpactRadiusResult {
     let _ = root_id;
     let count = impacted.len();
-    let header = format!("impact_radius: {} ({count} symbols affected)", args.symbol);
+    let direction = match args.direction {
+        ImpactDirection::Callees => " [callees]",
+        ImpactDirection::Callers => "",
+        ImpactDirection::Both => " [callers+callees]",
+    };
+    let header = format!(
+        "impact_radius: {}{direction} ({count} symbols affected)",
+        args.symbol
+    );
+    let listed = &impacted[..count.min(20)];
+    let more = (count > 20).then(|| format!("  ... and {} more", count - 20));
 
     let render_full = || -> String {
         let mut lines = vec![header.clone()];
-        for node in impacted.iter().take(20) {
+        for node in listed {
             lines.push(format!(
                 "  {} ({}:{})",
                 node.symbol, node.path, node.line_start
             ));
         }
-        if count > 20 {
-            lines.push(format!("  ... and {} more", count - 20));
-        }
+        lines.extend(more.clone());
         lines.join("\n")
     };
 
     let full = render_full();
     // No budget set → output stays byte-identical. Over budget → shed in
-    // tiers: per-file summary, then module folding (the one Louvain
-    // implementation) — the hub's own totals stay in the header either way.
+    // tiers: the same symbols grouped by file (lossless), per-file counts,
+    // then module folding; the totals stay in the header either way.
     if crate::tools::under_budget(&full, args.max_tokens) {
         return ImpactRadiusResult {
             symbol_count: count,
             text: full,
+        };
+    }
+    let grouped = grouped_by_file(&header, listed, more.as_deref());
+    if crate::tools::under_budget(&grouped, args.max_tokens) {
+        return ImpactRadiusResult {
+            symbol_count: count,
+            text: grouped,
         };
     }
 

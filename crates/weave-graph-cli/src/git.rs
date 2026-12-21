@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use weave_graph_core::changes::{Hunks, Side, parse_hunks};
+
 fn run(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -15,7 +17,37 @@ fn run(root: &Path, args: &[&str]) -> Option<String> {
 }
 
 pub(crate) fn current_sha(root: &Path) -> Option<String> {
-    run(root, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string())
+    resolve_sha(root, "HEAD")
+}
+
+pub(crate) fn resolve_sha(root: &Path, rev: &str) -> Option<String> {
+    run(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .map(|s| s.trim().to_string())
+}
+
+/// Hunks of the PR side of `<base>...<head>`. Prefixes are forced so a
+/// user's `diff.noprefix`/`diff.mnemonicPrefix` config can't change the
+/// `+++ b/<path>` lines the parser keys on. `None` when git fails.
+pub(crate) fn new_side_hunks(root: &Path, base: &str, head: &str) -> Option<Hunks> {
+    let range = format!("{base}...{head}");
+    let args = [
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        range.as_str(),
+    ];
+    run(root, &args).map(|diff| parse_hunks(&diff, Side::New))
 }
 
 /// `None` on a detached HEAD (`git branch --show-current` prints nothing,

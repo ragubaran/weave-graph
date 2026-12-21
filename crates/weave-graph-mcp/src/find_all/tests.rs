@@ -52,6 +52,7 @@ fn finds_every_match_across_kinds_and_files() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: None,
@@ -72,6 +73,7 @@ fn path_filter_narrows_to_one_file() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: Some("src/ui"),
             language: None,
@@ -91,6 +93,7 @@ fn language_filter_matches_by_extension() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: Some("python"),
@@ -110,6 +113,7 @@ fn kind_filter_narrows_to_structs_only() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: None,
@@ -124,11 +128,45 @@ fn kind_filter_narrows_to_structs_only() {
 }
 
 #[test]
+fn offset_pages_never_repeat_rows_and_name_the_next_page() {
+    let storage = seeded_storage();
+    let page = |offset| {
+        weave_find_all(
+            &storage,
+            FindAllArgs {
+                offset,
+                pattern: "auth",
+                path: None,
+                language: None,
+                kind: None,
+                limit: 1,
+                max_tokens: None,
+            },
+            None,
+        )
+        .text
+    };
+    let rows: Vec<String> = (0..3)
+        .map(|offset| page(offset).lines().next().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        rows.iter().collect::<std::collections::HashSet<_>>().len(),
+        3,
+        "{rows:?}"
+    );
+    assert!(page(0).contains("... and 2 more (offset=1)"), "{}", page(0));
+    assert!(page(1).contains("... and 1 more (offset=2)"), "{}", page(1));
+    assert!(!page(2).contains("more"), "{}", page(2));
+    assert_eq!(page(3), "offset 3 is past the last of 3 match(es)");
+}
+
+#[test]
 fn total_matches_stays_exhaustive_even_when_limit_truncates_the_rendered_list() {
     let storage = seeded_storage();
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: None,
@@ -148,6 +186,7 @@ fn no_match_reports_zero_not_an_error() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "nonexistentzzz",
             path: None,
             language: None,
@@ -172,6 +211,7 @@ fn mask_is_applied_to_every_result() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: None,
@@ -190,6 +230,7 @@ fn a_tiny_max_tokens_still_reports_the_true_exhaustive_count() {
     let result = weave_find_all(
         &storage,
         FindAllArgs {
+            offset: 0,
             pattern: "auth",
             path: None,
             language: None,

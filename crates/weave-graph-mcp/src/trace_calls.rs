@@ -94,41 +94,99 @@ fn weave_trace_calls_unmasked(
     render_result(args, outgoing, incoming)
 }
 
-fn render_result(
-    args: TraceCallsArgs<'_>,
-    outgoing: Vec<String>,
-    incoming: Vec<String>,
-) -> TraceCallsResult {
-    let render = |per_chain: usize| -> String {
-        let mut out = vec![format!("trace_calls: {}", args.symbol)];
-        for (label, chain) in [("outgoing", &outgoing), ("incoming", &incoming)] {
-            out.push(format!("  {} ({}):", label, chain.len()));
-            out.extend(chain.iter().take(per_chain).map(|s| format!("    → {s}")));
-            let hidden = chain.len().saturating_sub(per_chain);
-            if hidden > 0 {
-                out.push(format!("    … and {hidden} more"));
+/// One rendered hop of a call chain.
+struct Hop {
+    symbol: String,
+    path: String,
+    line: u32,
+    suffix: &'static str,
+}
+
+impl Hop {
+    fn from_node(node: &Node, suffix: &'static str) -> Self {
+        Self {
+            symbol: node.symbol.clone(),
+            path: node.path.clone(),
+            line: node.line_start,
+            suffix,
+        }
+    }
+}
+
+/// Prints each path once, then its `symbol:line` hops, in first-seen
+/// order so the hops closest to the root still lead.
+fn grouped_lines(hops: &[Hop]) -> Vec<String> {
+    let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for hop in hops {
+        let entry = format!("{}:{}{}", hop.symbol, hop.line, hop.suffix);
+        match index.get(hop.path.as_str()) {
+            Some(&at) => groups[at].1.push(entry),
+            None => {
+                index.insert(hop.path.as_str(), groups.len());
+                groups.push((hop.path.as_str(), vec![entry]));
             }
         }
-        out.join("\n")
-    };
+    }
+    groups
+        .into_iter()
+        .map(|(path, entries)| format!("    {path}: {}", entries.join(", ")))
+        .collect()
+}
 
-    let full = render(usize::MAX);
-    // No budget → byte-identical to today. Over budget → truncate
-    // the chain lines (hops closest to the root survive) with explicit
-    // "... and N more" markers — the totals never go silent.
+fn render_result(
+    args: TraceCallsArgs<'_>,
+    outgoing: Vec<Hop>,
+    incoming: Vec<Hop>,
+) -> TraceCallsResult {
+    let render =
+        |per_chain: usize, grouped: bool| -> String {
+            let mut out = vec![format!("trace_calls: {}", args.symbol)];
+            for (label, chain) in [("outgoing", &outgoing), ("incoming", &incoming)] {
+                out.push(format!("  {} ({}):", label, chain.len()));
+                let shown = &chain[..per_chain.min(chain.len())];
+                if grouped {
+                    out.extend(grouped_lines(shown));
+                } else {
+                    out.extend(shown.iter().map(|h| {
+                        format!("    → {} ({}:{}){}", h.symbol, h.path, h.line, h.suffix)
+                    }));
+                }
+                let hidden = chain.len().saturating_sub(per_chain);
+                if hidden > 0 {
+                    out.push(format!("    … and {hidden} more"));
+                }
+            }
+            out.join("\n")
+        };
+
+    let full = render(usize::MAX, false);
+    // No budget → unchanged line format. Over budget → group by file
+    // first (lossless), then truncate with explicit "and N more" markers
+    // so the totals never go silent.
     if crate::tools::under_budget(&full, args.max_tokens) {
         return TraceCallsResult { text: full };
     }
-    let max = args.max_tokens.unwrap_or(0);
-    let mut per_chain = outgoing.len().max(incoming.len());
-    while per_chain > 0 {
-        per_chain -= 1;
-        let text = render(per_chain);
-        if crate::tools::estimate_tokens(&text) <= max {
-            return TraceCallsResult { text };
+    let fits = |text: &str| crate::tools::under_budget(text, args.max_tokens);
+    let (mut lo, mut hi) = (0, outgoing.len().max(incoming.len()));
+    if fits(&render(hi, true)) {
+        return TraceCallsResult {
+            text: render(hi, true),
+        };
+    }
+    // Binary search assumes size grows with the hop count; the "and N more"
+    // marker vanishing only at a chain's very end is the one exception.
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if fits(&render(mid, true)) {
+            lo = mid;
+        } else {
+            hi = mid;
         }
     }
-    TraceCallsResult { text: render(0) }
+    TraceCallsResult {
+        text: render(lo, true),
+    }
 }
 
 /// BFS outgoing hops up to `depth` via CSR (RoaringBitmap visited set).
@@ -139,13 +197,13 @@ fn outgoing_chain(
     lookup: &dyn Fn(NodeId) -> Option<Node>,
     from: NodeId,
     depth: u32,
-) -> Vec<String> {
+) -> Vec<Hop> {
     csr.reachable_within(from, depth)
         .iter()
         .filter_map(|idx| csr.id_of_index(idx))
         .filter(|&id| id != from)
         .filter_map(lookup)
-        .map(|n| format!("{} ({}:{})", n.symbol, n.path, n.line_start))
+        .map(|n| Hop::from_node(&n, ""))
         .collect()
 }
 
@@ -157,7 +215,7 @@ fn incoming_chain(
     root: NodeId,
     depth: u32,
     precise_only: bool,
-) -> Vec<String> {
+) -> Vec<Hop> {
     use std::collections::{HashSet, VecDeque};
 
     let mut visited: HashSet<NodeId> = HashSet::from([root]);
@@ -193,10 +251,7 @@ fn incoming_chain(
                     weave_graph_core::Confidence::Heuristic => " [heuristic]",
                     weave_graph_core::Confidence::Exact => "",
                 };
-                result.push(format!(
-                    "{} ({}:{}){suffix}",
-                    node.symbol, node.path, node.line_start
-                ));
+                result.push(Hop::from_node(&node, suffix));
             }
         }
     }

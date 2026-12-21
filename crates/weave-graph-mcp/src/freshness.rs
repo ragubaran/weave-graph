@@ -19,7 +19,9 @@ pub(crate) enum Freshness {
     Unknown,
 }
 
-fn git(root: &Path, args: &[&str]) -> Option<String> {
+/// Raw stdout of a successful `git` run, whitespace untouched (a file's
+/// leading blank lines carry line numbers).
+pub(crate) fn git_raw(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -29,7 +31,11 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     output
         .status
         .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
+    git_raw(root, args).map(|out| out.trim().to_string())
 }
 
 /// `weave_dir` is `.weave/`; its parent is the indexed repo root. Reads

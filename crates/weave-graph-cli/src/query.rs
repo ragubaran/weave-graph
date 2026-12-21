@@ -129,9 +129,12 @@ impl<'a> QueryFilters<'a> {
             let want_public = visibility.eq_ignore_ascii_case("public");
             // An unresolvable language treats every symbol as exported —
             // the same documented ceiling `contract.rs` itself carries.
-            let is_public = Language::from_path(Path::new(&n.path))
-                .map(|lang| visibility_rule(lang)(n.signature.trim(), short_name(&n.symbol)))
-                .unwrap_or(true);
+            // The per-file `<module>` anchor (GRAPH-06) carries no real
+            // signature for a visibility rule to judge — never "public".
+            let is_public = n.kind != "module"
+                && Language::from_path(Path::new(&n.path))
+                    .map(|lang| visibility_rule(lang)(n.signature.trim(), short_name(&n.symbol)))
+                    .unwrap_or(true);
             if is_public != want_public {
                 return false;
             }

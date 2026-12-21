@@ -2,7 +2,7 @@
 
 > **Document Role**: Authoritative Business & Functional Product Specification (Lead Business Analyst)  
 > **Current Production Baseline**: Release [`v1.0.1`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.1)  
-> **Companion Engineering Roadmap**: [`docs/impl.md`](impl.md) (Phase 1–17 milestone tracker & verification evidence)  
+> **Companion Engineering Roadmap**: [`docs/impl.md`](impl.md) (Phase 1–19 milestone tracker & verification evidence)  
 > **Empirical Performance Baseline**: [`docs/performancev1.md`](performancev1.md) · **Open / Deferred Register**: [`docs/issues.md`](issues.md)
 
 ---
@@ -39,14 +39,17 @@ Weave Graph strictly separates **compile-time packaging tiers** (which capabilit
 
 ### 2.2 Prebuilt Distribution Variants (`v1.0.1`)
 
-Automated GitHub Releases (`.github/workflows/release.yml`) ship two prebuilt binaries across 6 OS/CPU targets (`x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`), alongside from-source Cargo profiles:
+There are exactly two release tiers. Automated GitHub Releases (`.github/workflows/release.yml`) ship one prebuilt binary per tier across 6 OS/CPU targets (`x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`). Both are built without `--no-default-features`, so both carry `lang-extended`:
 
-| Packaging Profile | Binary / Build Flag | Linux `x86_64` Size | Included Capabilities |
-| :--- | :--- | ---: | :--- |
-| **Minimal Core** | `--no-default-features` (source) | `12.84 MiB` | 8 core Tree-sitter languages + long-tail fallback extractor, SQLite WAL store, `CompactCsr`, `weave query`, `weave blast`, `weave import-scip`, `weave hooks`, 7 base MCP tools |
-| **Standard (`team`)** | `weave` (`--features team`) | `13.45 MiB` | Core + `docs` (Markdown/Obsidian wikilinks & `.canvas`), `federation` (multi-repo contracts & `weave verify`), `fts` (SQLite FTS5 BM25 + `weave_find_all`), `vector` (`sqlite-vec` plumbing) |
-| **Self-Hosted (`custom`)** | `weave-custom` (`--features custom`) | `13.89 MiB` | `team` + `rbac` (query-layer masking + SCIM 2.0), `policy-lint` (`.weave/policy.yaml`), `pr-review` (`weave pr-review`), `hub` + `hub-provenance` (signed snapshot sync), `provenance`, `otel` |
-| **Standalone Opt-Ins** | `--features <flag>` (source) | `+28 KiB` (`hygiene`) | `hygiene` (AST + SimHash code hygiene), `notes`, `watch`, `viz`, `slm` (`weave ask` / `weave journal`), `github-auth`, `http-compression`, `framework-routes`, `lang-extended` (21 extra grammars), `python` (PyO3 wheel via `maturin`) |
+| Release Tier | Binary / Build Flag | Linux `x86_64` Size, as published | Same build with `--no-default-features` | Included Capabilities |
+| :--- | :--- | ---: | ---: | :--- |
+| **Standard** | `weave` (`--features team`) | `44.50 MiB` | `13.63 MiB` | Core + `lang-extended` (21 extra Tree-sitter grammars), `docs` (Markdown/Obsidian wikilinks & `.canvas`), `federation` (multi-repo contracts & `weave verify`), `fts` (SQLite FTS5 BM25 + `weave_find_all`), `vector` (`sqlite-vec` plumbing), `viz` (`weave viz`), `watch` (`weave watch`) |
+| **Custom** | `weave-custom` (`--features custom`) | `44.95 MiB` | `14.08 MiB` | `team` + `rbac` (query-layer masking + SCIM 2.0), `policy-lint` (`.weave/policy.yaml`), `pr-review` (`weave pr-review`), `hub` + `hub-provenance` (signed snapshot sync), `provenance`, `otel`, `framework-routes` (route extraction for Flask, Spring Boot, Axum, Gin) |
+
+Not release tiers, both built from source:
+
+- **Minimal core build** — `--no-default-features`, `12.84 MiB` on Linux `x86_64`: 8 core Tree-sitter languages + long-tail fallback extractor, SQLite WAL store, `CompactCsr`, `weave query`, `weave blast`, `weave import-scip`, `weave hooks`, 8 unconditional MCP tools. It is the size and memory envelope the CI budget gates measure.
+- **Optional add-ons** — `--features <flag>` on top of either tier (`+28 KiB` for `hygiene`): `hygiene` (AST + SimHash code hygiene), `notes`, `slm` (`weave ask` / `weave journal`), `http-compression`, and `github-auth` (which pulls in `rbac`, so it belongs on Custom). `framework-routes` is also a standalone opt-in on Standard (it ships by default on Custom). `python` (PyO3 wheel via `maturin`) is its own artifact.
 
 ### 2.3 Runtime Topology Modes (`.weave/config.toml`)
 
@@ -126,29 +129,31 @@ Declarative governance files (evaluated when `policy-lint` / `federation` are co
 
 ---
 
-## 5. Portfolio Capability Matrix (`Phases 1–17`)
+## 5. Portfolio Capability Matrix (`Phases 1–19`)
 
 Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl.md`](impl.md):
 
 | Phase | Capability Domain | Build Tier / Flag | Business Outcome | Delivery Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1** | Core Engine & Developer Experience | Base (`core`) | Deterministic AST indexing, SQLite WAL store, CSR traversal, CLI queries, `weave report`, localhost MCP server | **Delivered (`v1.0.0`)** |
-| **Phase 2** | Multi-Asset & Ecosystem Federation | `team` + opt-ins (`notes`, `watch`, `viz`, `slm`, `python`, `hub`) | Markdown/Obsidian graph, multi-repo contracts, `weave blast`, local git hooks, pinned notes, watcher, HTML viz | **Delivered (`v1.0.0` / `v1.0.1`)** |
+| **Phase 1** | Core Engine & Developer Experience | Standard, Custom | Deterministic AST indexing, SQLite WAL store, CSR traversal, CLI queries, `weave report`, localhost MCP server | **Delivered (`v1.0.0`)** |
+| **Phase 2** | Multi-Asset & Ecosystem Federation | `team` + add-ons (`notes`, `watch`, `viz`, `slm`, `python`, `hub`) | Markdown/Obsidian graph, multi-repo contracts, `weave blast`, local git hooks, pinned notes, watcher, HTML viz | **Delivered (`v1.0.0` / `v1.0.1`)** |
 | **Phase 3** | Self-Hosted Enterprise Governance | `custom` (`rbac`, `policy-lint`, `otel`, `hub-provenance`, `fts`, `vector`) | Query-layer RBAC + SCIM 2.0, YAML boundary linting, OTLP trace overlays, signed hub registry, lexical/vector retrieval | **Delivered (`v1.0.1`)** |
-| **Phase 4** | Developer Performance, Review Evidence & CI Gates | Base + `fts` / `http-compression` | `<80 MiB` 500k RSS (`57 MiB`), single-pass `edges.spill`, bounded fan-out, lazy MCP CSR, `weave blast` review bundle, gzip transport | **Delivered (`v1.0.1`)** |
+| **Phase 4** | Developer Performance, Review Evidence & CI Gates | Standard, Custom (`fts`; `http-compression` add-on) | `<80 MiB` 500k RSS (`57 MiB`), single-pass `edges.spill`, bounded fan-out, lazy MCP CSR, `weave blast` review bundle, gzip transport | **Delivered (`v1.0.1`)** |
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `slm` (generative extension) | Explicit-only local generative Q&A worker (building on Phase 2's shipped deterministic `weave ask` router); vision ingestion deferred | **Held (Product Decision)** |
 | **Phase 6** | CLI Turso Backend Selector | `turso` (library-only today) | User-facing CLI flag to select embedded `libSQL`; held because `rusqlite` outperforms `libSQL` by 15–25% and avoids dual-`sqlite3.c` symbol collisions | **Held (Product Decision)** |
-| **Phase 7** | Search Precision & Storage Tuning | Base + `fts` | FTS5 `body`/`doc_comment` + contentless-delete `content=''`, `contentless_delete=1`, fuzzy symbol suggestions, WAL checkpoint valve, literal grep fallback | **Delivered (`v1.0.1`)** |
+| **Phase 7** | Search Precision & Storage Tuning | Standard, Custom (`fts`) | FTS5 `body`/`doc_comment` + contentless-delete `content=''`, `contentless_delete=1`, fuzzy symbol suggestions, WAL checkpoint valve, literal grep fallback | **Delivered (`v1.0.1`)** |
 | **Phase 8** | Learned Semantic Embeddings (BGE) | `vector` (learned model) | Portable checksum-verified `bge-small-en-v1.5` provider & held-out Recall@k gate (replaces mock-only `mock-fnv-v1` vector hashes) | **Held (Product Decision)** |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `custom` (`federation`, `policy-lint`, `rbac`, `hub`) | Tri-state (`pass`/`fail`/`incomplete`) `weave verify` & `weave_verify`, git submodule drift filtering, `.weave/contracts.yml` | **Delivered (`v1.0.1`)** |
-| **Phase 10** | Agent Context Efficiency & SCIP Precision | Base + `fts` + `framework-routes` | Cgroup-aware indexing budget, `weave_explore`, `weave_check_freshness`, `weave_find_all`, edge provenance, `weave import-scip`, route pilot | **Delivered (`v1.0.1`)** |
+| **Phase 10** | Agent Context Efficiency & SCIP Precision | Standard, Custom (`fts`; `framework-routes` add-on) | Cgroup-aware indexing budget, `weave_explore`, `weave_check_freshness`, `weave_find_all`, edge provenance, `weave import-scip`, route pilot | **Delivered (`v1.0.1`)** |
 | **Phase 11** | Consolidated Risk-Scored PR Review | `pr-review` (in `weave-custom`) | Single CI review artifact (`weave pr-review`) with severity/waive/fail-on, stacked branches, multi-lane scoring, JSON/HTML, run history | **Delivered (`v1.0.1`)** |
-| **Phase 12** | Extractor-Version Reindex Invalidation | Base (`core`) | `.weave/extractor_version` stamp & snapshot-cache purge ensuring parser upgrades automatically trigger clean rebuilds | **Delivered (`v1.0.1`)** |
-| **Phase 13** | Tree-Sitter Accuracy & MCP Protocol Conformance | Base (`core`) | Dedicated TSX grammar, `weave query path:!<prefix>` exclusion, import-provenance filtering, Rust `REFERENCES` edges, MCP version negotiation | **Delivered (`v1.0.1`)** |
-| **Phase 14** | Core-Aware Multi-Threaded Indexing | Base (`core`) | Arena `StringInterner`, inline `ProjectIndex`, overlapped Rayon producer/SQLite writer, deferred index rebuild, `WEAVE_INDEX_TIMINGS=1` | **Delivered (`v1.0.1`)** |
-| **Phase 15** | Pluggable Code Hygiene Scorer | `hygiene` (standalone opt-in) | Zero-dependency AST + 40-dim SimHash hygiene analyzer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) | **Delivered (`v1.0.1`)** |
-| **Phase 16** | Long-Tail Language Fallback Tier | Base (`core`) | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
-| **Phase 17** | Deterministic Security for AI-Generated Code | Base + `pr-review` / `policy-lint` | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
+| **Phase 12** | Extractor-Version Reindex Invalidation | Standard, Custom | `.weave/extractor_version` stamp & snapshot-cache purge ensuring parser upgrades automatically trigger clean rebuilds | **Delivered (`v1.0.1`)** |
+| **Phase 13** | Tree-Sitter Accuracy & MCP Protocol Conformance | Standard, Custom | Dedicated TSX grammar, `weave query path:!<prefix>` exclusion, import-provenance filtering, Rust `REFERENCES` edges, MCP version negotiation | **Delivered (`v1.0.1`)** |
+| **Phase 14** | Core-Aware Multi-Threaded Indexing | Standard, Custom | Arena `StringInterner`, inline `ProjectIndex`, overlapped Rayon producer/SQLite writer, deferred index rebuild, `WEAVE_INDEX_TIMINGS=1` | **Delivered (`v1.0.1`)** |
+| **Phase 15** | Pluggable Code Hygiene Scorer | `hygiene` (optional add-on) | Zero-dependency AST + 40-dim SimHash hygiene analyzer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) | **Delivered (`v1.0.1`)** |
+| **Phase 16** | Long-Tail Language Fallback Tier | Standard, Custom | Deterministic regex symbol extraction for Perl, Groovy, Julia, F#, Clojure, OCaml, assembly, Protobuf, GraphQL, CMake, `Makefile`, `Dockerfile` | **Delivered (`v1.0.1`)** |
+| **Phase 17** | Deterministic Security for AI-Generated Code | Custom (`pr-review`, `policy-lint`) | Guardrail-file tampering blocker in `pr-review`, plus undocumented-`unsafe`, panic-macro, `#[allow]`, citation, and secret-pattern checks in `weave verify` | **Delivered (`v1.0.1`)** |
+| **Phase 18** | Agent Token Efficiency & Precise Blast Radius | Standard, Custom | Fewer agent tokens and round trips per question (signatures in wiring cards, static MCP `instructions`, lossless grouped output, paging), and smaller, more accurate PR blast reports (hunk-level touched symbols, wider test detection, one-pass caller traversal) | **Delivered** |
+| **Phase 19** | Graph Accuracy, Index Footprint & Agent Workflow Skills | Standard, Custom + release CI | Blast radius that crosses crate boundaries and sees calls inside macros, a phantom check that suppresses standard-library noise, smaller indexes on repositories with large data files (delivered); honestly measured and gated release archives, and agent skill files for weave's own workflows (still planned) | **In Progress** |
 
 ---
 
@@ -167,7 +172,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 - **Functional Scope**:
   - **`docs`**: Streaming `pulldown-cmark` parser indexing Markdown notes, Obsidian wikilinks (`[[Note#Heading]]`), and backtick code references (`EXPLAINS_RATIONALE`).
   - **`federation`**: Local multi-repo graph composition (`weave link`), persisted composite subgraphs (`weave query-federated`, `weave report-federated`), Tarjan SCC cycle detection, public API contract hashing (`weave check-contracts`), and deprecation impact plans (`weave plan-migration`).
-  - **PR Blast Radius & Git Hooks (Base CLI)**: `weave blast --base <ref>` computes affected symbols, callers, tests, and contract surfaces; `weave hooks install` wires offline `pre-push` checks.
+  - **PR Blast Radius & Git Hooks (both tiers)**: `weave blast --base <ref>` computes affected symbols, callers, tests, and contract surfaces; `weave hooks install` wires offline `pre-push` checks.
   - **Optional Productivity Modules**: Pinned symbol notes with content-hash staleness (`notes`), debounced file-watcher with blast-radius ceiling (`watch`), offline HTML visualizer (`viz`), deterministic terminal intent router (`slm`: `weave ask`, `weave journal`, `weave slm review-rules`), PyO3 analytics wheel (`python`), and snapshot sync client (`hub`).
 
 ### Phase 3 — Self-Hosted Enterprise Governance *(Delivered)*
@@ -235,6 +240,51 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 - **Business Goal**: Prevent autonomous coding agents from bypassing repository guardrails, leaking credentials, or introducing unsafe/panicking production code.
 - **Functional Scope**: `guardrail_modified_finding` (`Severity::Blocker` in `weave pr-review` whenever `.weave/contracts.yml`, `.weave/policy.yaml`, or `.weave/config.toml` is modified) plus deterministic `weave verify` audits (`[ai.invariants]`): undocumented `unsafe` blocks, library panic macros (`unwrap`/`expect`/`panic!`), `#[allow(...)]` lint suppressions, doc-file/date citations in code comments, and hardcoded secret patterns.
 
+### Phase 18 — Agent Token Efficiency & Precise Blast Radius *(Delivered)*
+- **Business Goal**: Cut the tokens and round trips an AI agent spends per code question, and make PR blast-radius reports smaller and more accurate. No savings figure is published until a per-request harness measures it.
+- **Functional Scope**:
+  - **MCP surface**:
+    - `weave_file_api` renders declaration signatures.
+    - `initialize` returns a static `instructions` string.
+    - Tool descriptions say when to use each tool.
+    - `trace_calls` and `impact_radius` group hops by file before shedding.
+    - `weave_impact_radius` takes `direction` (`callers` default, `callees`, `both`).
+    - `weave_explore` takes `focus` (`interface`/`behavior`).
+    - `weave_find_all` takes `offset`.
+  - **`weave blast`**:
+    - Hunk-level touched symbols when the index matches the PR head, with explicit file-level fallback and a `precision` field.
+    - Rust/JVM/Jest/RSpec test layouts.
+    - Capped markdown lists.
+    - One multi-seed CSR traversal per report.
+  - **Measurement**: a per-request token harness (`tiktoken-rs` dev-dependency only; results in [`performancev1.md`](performancev1.md) §8) and a multi-repo federation benchmark on eight separately indexed microservices (`scripts/bench_federation.sh`; §9).
+  - **Also shipped**: `weave_working_tree_impact` (blast radius of uncommitted edits in one call), an upper-bound token estimate behind every `max_tokens` budget, an 8,000-token default ceiling when a caller sets none, opt-in doc-comment summaries in wiring cards, and `trace_calls` defaulting to one hop.
+  - **CI**: PRs to `develop` run CI, superseded PR runs are cancelled, docs-only PRs skip the jobs, and a `pr-review` job posts the blast-radius review on this repo's own PRs; the markdown report lists at most 50 findings.
+  - **Evaluations**: five independent-ground-truth evaluations, each with its own reproduction command and limitations in [`performancev1.md`](performancev1.md) §10 — call-graph accuracy against `rust-analyzer scip` edges (63% recall on callable targets), phantom-symbol false positives and mutation recall (4/6, two real misses found), test-selection recall for blast (3/9 overall when first measured, one mutation at 3/3), an LLM-free answer-sufficiency check (18/18 on signatures), and hunk-vs-file blast shrink over 15 real commits (65% smaller, the size invariant held on all 15). The gaps they found were root-caused in Phase 19: Rust calls inside macro arguments (`format!`, `assert!`, `assert_eq!`) are never recorded, which explains both phantom-check misses and every test-selection miss (an earlier "same-file multi-caller" diagnosis was wrong), and Rust imports from sibling workspace crates are treated as external.
+  - **Built, not run**: `scripts/eval_agent_adoption.py` (P18.17), a manual, billed agent-adoption protocol. Its MCP plumbing was verified live at zero cost; running the actual model comparison needs live, billed calls, so it stays out of CI and is deferred by choice. Details in [`performancev1.md`](performancev1.md) §10.6.
+
+### Phase 19 — Graph Accuracy, Index Footprint & Agent Workflow Skills *(In Progress)*
+- **Business Goal**: Fix the measured accuracy and footprint gaps behind Phase 18's evaluations before building more on the graph, and give agents ready-made workflows for weave's own tools. No improvement is claimed until the Phase 18 evaluations are re-run after the change.
+- **Functional Scope**:
+  - **Call-graph accuracy** *(delivered, 2026-12-19)*:
+    - Rust imports from sibling workspace crates resolve as internal, so blast radius crosses crate boundaries for imported symbols.
+    - Calls inside macro arguments are recorded, labeled heuristic.
+    - The phantom-symbol check suppresses a standard-library/prelude allowlist on Rust files as a recognized non-issue, and its message states only what is actually checked (no dependency manifest is read, so that claim is gone, not reclassified as a separate status).
+    - Re-running the Phase 18 evaluations this targeted: P18.14 recall 4/6 → 6/6 (false positives −24%), P18.15 recall 3/9 → 7/9, P18.13 (single-crate) recall 0.63 → 0.94. A new finding, not in this plan originally: Rust's extractor never indexed a top-level `const` as a symbol, which explained the one P18.15 row still missed. Fixed as `GRAPH-04` (`issues.md`): `const`/`static` items are now indexed, and P18.15 re-run gave 9/9.
+  - **Index footprint** *(delivered, 2026-12-19)*:
+    - A length bound on stored signatures — in the shared helper and, found while verifying, in each data-file extractor's own independent signature construction.
+    - No FTS body for keys in data files (JSON, YAML, TOML, properties); a byte bound on other FTS bodies.
+    - Compaction of the staged rebuild before it is published — built, opt-in (`WEAVE_COMPACT_REBUILD=1`). Measured on six large repositories: 6.8–16.2% smaller database for 3.4–5.1% more index time; whether to enable it by default is open.
+    - The generated `coverage.json` is no longer tracked.
+    - Measured on this repository's own index: `41.77 MiB → 7.01 MiB` (`-83%`), with the pathological file still physically present.
+  - **Robustness** *(delivered, 2026-12-20)*: `weave index` no longer aborts on deeply nested generated source (it crashed `rust-lang/rust` and `llvm/llvm-project`); parsing runs on 256 MiB stacks.
+  - **Release artifacts** *(size claims corrected 2026-12-20; CI gate still planned)*:
+    - CI measures and gates the exact configurations that ship (Cargo defaults on) against the `< 50 MiB` extended target, and every size claim names its artifact.
+    - Signed build provenance for release archives.
+    - Per-language grammar features, pending a product decision on default contents.
+  - **Agent workflow skills** (ideas from a prior-art review of an agent-skills repository): skill files for explore, change, review and verify that branch on `weave verify`'s `pass`/`fail`/`incomplete` exit codes and name the edition they need, checked by a test against the real CLI; a listing of what a file can call before an agent writes the call; an untested-change finding in `weave pr-review`. Solver-backed refactor-equivalence proofs were considered and not adopted.
+  - **Performance investigations**: real-repository memory against Core Invariant 4 (`kubernetes` exceeds 80 MiB at 211,159 symbols while the synthetic 500k gate passes), and the `callers` vs. `callees` latency asymmetry on `torvalds/linux`.
+  - **Baseline**: [`performancev1.md`](performancev1.md) §11; issue IDs in [`issues.md`](issues.md#phase-19-findings-2026-12-18); milestones P19.1–P19.18 in [`impl.md`](impl.md) §19.
+
 ---
 
 ## 7. Service-Level Objectives & Verified `v1.0.1` Baselines
@@ -244,7 +294,7 @@ Target SLOs are strictly distinguished from empirical measurements verified on a
 | Metric | Target SLO | Verified `v1.0.1` Measurement (Linux `x86_64`) | Status |
 | :--- | :--- | :--- | :--- |
 | **Core Binary Size** (`--no-default-features`) | `< 15.00 MiB` | **`12.84 MiB`** (`13,465,904` B; `9.67 MiB` on macOS ARM64) | **Met** |
-| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`) | **Met** |
+| **Standard / Custom Binary Size** (`team` / `custom`) | `< 15.00 MiB` (8-lang) / `< 50 MiB` (ext) | 8-language (`--no-default-features`): **`13.45 MiB`** (`team`) / **`13.89 MiB`** (`custom`). Shipped `v1.0.1` archives (Cargo defaults on, extended languages; `x86_64-unknown-linux-gnu`, unpacked): **`44.51 MiB`** (`weave`, `46,674,280` B) / **`44.95 MiB`** (`weave-custom`, `47,135,176` B) — no CI gate yet (P19.8). `team`/`custom` gained default features after `v1.0.1` (§2.2); re-measure at the next tag. | **Met** (both targets) |
 | **500k-Symbol Peak Indexing RSS** | `<= 80.0 MiB` | **`57.0 MiB`** (`scripts/pipeline_rss.sh`, `14.21 s` wall clock) | **Met** |
 | **500k-Symbol MCP Session Peak RSS** | `<= 80.0 MiB` | **`13.0 MiB`** (`200` queries, `3 ms/query` avg) | **Met** |
 | **Local `callers(...)` Query Latency & Recall** | `< 15 ms`, `100%` exact recall | **`7.46–9.06 ms`** CLI (`1.64–2.83 ms/call` batched MCP), **`100.0%`** recall (`8/8` TP) | **Met** |

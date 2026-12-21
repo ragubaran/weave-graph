@@ -30,8 +30,13 @@ fn rust_fixture_symbols_match_hand_count() {
             ("Greeter", SymbolKind::Struct, 3, 5),
             ("Greeter::new", SymbolKind::Method, 8, 10),
             ("Greeter::greet", SymbolKind::Method, 12, 14),
+            ("Farewell", SymbolKind::Trait, 17, 19),
             ("Greeter::bye", SymbolKind::Method, 22, 24),
             ("format_name", SymbolKind::Function, 27, 29),
+            ("Status", SymbolKind::Enum, 31, 34),
+            ("StatusAlias", SymbolKind::TypeAlias, 36, 36),
+            ("Raw", SymbolKind::Union, 38, 41),
+            ("double", SymbolKind::Macro, 43, 47),
         ]
     );
     assert_eq!(

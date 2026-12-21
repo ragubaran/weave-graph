@@ -261,5 +261,5 @@ fn unquote(s: &str) -> &str {
     }
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-sql"))]
 mod tests;

@@ -1,5 +1,12 @@
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
+#[cfg(any(
+    feature = "lang-json",
+    feature = "lang-yaml",
+    feature = "lang-toml",
+    feature = "lang-properties"
+))]
+use super::util::first_line_capped;
 use super::util::{line_range, qualify, signature, text};
 use crate::language::Language;
 use crate::model::{
@@ -11,9 +18,13 @@ use crate::moniker;
 pub(crate) fn extract(language: Language, root: Node, source: &[u8], path: &str) -> ParsedFile {
     let mut file = ParsedFile::default();
     match language {
+        #[cfg(feature = "lang-json")]
         Language::Json => extract_json(root, source, path, &mut file),
+        #[cfg(feature = "lang-yaml")]
         Language::Yaml => extract_yaml(root, source, path, &mut file),
+        #[cfg(feature = "lang-toml")]
         Language::Toml => extract_toml(root, source, path, &mut file),
+        #[cfg(feature = "lang-properties")]
         Language::Properties => extract_properties(root, source, path, &mut file),
         _ => extract_generic(language, root, source, path, &mut file),
     }
@@ -32,6 +43,7 @@ fn node_for_capture<'a>(m: &tree_sitter::QueryMatch<'a, 'a>, idx: u32) -> Option
     m.captures().iter().find(|c| c.index == idx).map(|c| c.node)
 }
 
+#[cfg(feature = "lang-json")]
 fn extract_json(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     let query_str = "(pair key: (string) @key value: (_) @val) @pair";
     let Ok(query) = Query::new(&Language::Json.grammar(), query_str) else {
@@ -56,8 +68,7 @@ fn extract_json(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
             }
 
             let (line_start, line_end) = line_range(p);
-            let raw_sig = text(p, source);
-            let sig = raw_sig.lines().next().unwrap_or("").trim().to_string();
+            let sig = first_line_capped(p, source);
 
             let moniker = moniker::build(path, key_text);
             file.symbols.push(WiringCard {
@@ -85,6 +96,7 @@ fn extract_json(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     }
 }
 
+#[cfg(feature = "lang-properties")]
 fn extract_properties(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     let query_str = "(property (key) @key) @prop";
     let Ok(query) = Query::new(&Language::Properties.grammar(), query_str) else {
@@ -107,12 +119,7 @@ fn extract_properties(root: Node, source: &[u8], path: &str, file: &mut ParsedFi
             }
 
             let (line_start, line_end) = line_range(p);
-            let sig = text(p, source)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let sig = first_line_capped(p, source);
 
             file.symbols.push(WiringCard {
                 moniker: moniker::build(path, key_text),
@@ -126,6 +133,7 @@ fn extract_properties(root: Node, source: &[u8], path: &str, file: &mut ParsedFi
     }
 }
 
+#[cfg(feature = "lang-yaml")]
 fn extract_yaml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     let query_str = "(block_mapping_pair key: (_) @key value: (_) @val) @pair";
     let Ok(query) = Query::new(&Language::Yaml.grammar(), query_str) else {
@@ -150,12 +158,7 @@ fn extract_yaml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
             }
 
             let (line_start, line_end) = line_range(p);
-            let sig = text(p, source)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let sig = first_line_capped(p, source);
             let source_moniker = moniker::build(path, key_text);
 
             file.symbols.push(WiringCard {
@@ -186,6 +189,7 @@ fn extract_yaml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     }
 }
 
+#[cfg(feature = "lang-toml")]
 fn extract_toml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
     let table_query_str = "(table (bare_key) @table_name) @table";
     let pair_query_str = "(pair (bare_key) @key (_) @val) @pair";
@@ -204,12 +208,7 @@ fn extract_toml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
                 let name = clean_key(text(n, source));
                 if !name.is_empty() {
                     let (line_start, line_end) = line_range(t);
-                    let sig = text(t, source)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let sig = first_line_capped(t, source);
 
                     file.symbols.push(WiringCard {
                         moniker: moniker::build(path, name),
@@ -238,12 +237,7 @@ fn extract_toml(root: Node, source: &[u8], path: &str, file: &mut ParsedFile) {
                 let name = clean_key(text(k, source));
                 if !name.is_empty() {
                     let (line_start, line_end) = line_range(p);
-                    let sig = text(p, source)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let sig = first_line_capped(p, source);
 
                     file.symbols.push(WiringCard {
                         moniker: moniker::build(path, name),

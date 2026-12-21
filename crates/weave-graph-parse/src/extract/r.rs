@@ -190,5 +190,5 @@ fn resolve_callee(func_node: Node, source: &[u8]) -> (String, bool) {
     }
 }
 
-#[cfg(all(test, feature = "lang-extended"))]
+#[cfg(all(test, feature = "lang-r"))]
 mod tests;

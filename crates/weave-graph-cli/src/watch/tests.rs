@@ -145,8 +145,10 @@ fn blast_radius_counts_the_transitive_closure_from_changed_files() {
 
     // `lib.rs` defines caller -> callee -> helper; changing it should reach
     // all three, not just the one symbol whose file literally changed.
+    // +1 for the file's own disconnected "<module>" anchor node (GRAPH-06),
+    // itself always "reachable" from its own seed at distance zero.
     let radius = blast_radius(&storage, &csr, &["lib.rs".to_string()]).unwrap();
-    assert_eq!(radius, 3);
+    assert_eq!(radius, 4);
 
     // A file with no indexed symbols reaches nothing.
     let radius = blast_radius(&storage, &csr, &["nope.rs".to_string()]).unwrap();

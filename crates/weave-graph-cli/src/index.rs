@@ -9,10 +9,24 @@ use std::time::Instant;
 
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
 
+#[cfg(feature = "fts")]
+use weave_graph_core::doc_comment::doc_comment_above;
+#[cfg(any(feature = "vector", feature = "fts"))]
+use weave_graph_core::doc_comment::line_starts as source_line_starts;
 use weave_graph_core::{Edge, Node, NodeId, Storage, StorageError};
+#[cfg(all(
+    feature = "fts",
+    any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    )
+))]
+use weave_graph_parse::Language;
 use weave_graph_parse::{
-    ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge, StructuralEdgeKind,
-    parse_file,
+    EXTRACT_STACK_BYTES, ImportedSymbol, ParsedFile, ProjectIndex, RawCall, RawStructuralEdge,
+    StructuralEdgeKind, parse_file,
 };
 use weave_graph_store_sqlite::SqliteStorage;
 
@@ -77,6 +91,26 @@ pub(crate) fn rel_path(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .to_string()
+}
+
+/// Every extractor that records a file-level `IMPORTS`/structural edge uses
+/// `format!("{path}#<module>")` (`moniker::build(path, "<module>")`) as that
+/// edge's source, assuming a node exists there to resolve against. None
+/// ever did: this anchor closes that gap (GRAPH-06). `line_start`/`line_end`
+/// of 0 keep it outside every real line range, so hunk-based "touched"
+/// detection and FTS/vector body extraction (`source_span`'s `start < end`
+/// check) both skip it on their own.
+fn module_node(rel: &str) -> Node {
+    Node {
+        id: 0,
+        repo_id: "local".to_string(),
+        path: rel.to_string(),
+        symbol: "<module>".to_string(),
+        kind: "module".to_string(),
+        line_start: 0,
+        line_end: 0,
+        signature: String::new(),
+    }
 }
 
 /// Parses every discoverable file under `root`. Shared by both reindex
@@ -175,9 +209,12 @@ fn restart_staged_write(
 }
 
 fn bounded_parser_pool(worker_threads: usize) -> Result<ThreadPool, StorageError> {
-    ThreadPoolBuilder::new()
-        .num_threads(worker_threads.max(1))
+    let builder = || ThreadPoolBuilder::new().num_threads(worker_threads.max(1));
+    // A host that refuses the large stack reservation still gets a pool.
+    builder()
+        .stack_size(EXTRACT_STACK_BYTES)
         .build()
+        .or_else(|_| builder().build())
         .map_err(|error| StorageError::Backend(format!("could not start parser pool: {error}")))
 }
 
@@ -319,7 +356,7 @@ fn upsert_all_nodes(
         budget.parse_chunk,
         budget.worker_threads,
         |rel, parsed| {
-            parsed
+            let mut nodes = parsed
                 .symbols
                 .iter()
                 .map(|symbol| Node {
@@ -332,7 +369,9 @@ fn upsert_all_nodes(
                     line_end: symbol.line_end,
                     signature: symbol.signature.clone(),
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            nodes.push(module_node(rel));
+            nodes
         },
         |rel, nodes: Vec<Node>| {
             let node_ids = storage.upsert_nodes(&nodes)?;
@@ -622,45 +661,69 @@ fn update_vector_index(
     })
 }
 
-/// Common single-line comment markers across the languages this project
-/// already extracts — a plain prefix scan (AGENTS.md §3's zero-regex
-/// rule), not per-`Language` dispatch. Cheap/approximate by design: wrong
-/// for a comment separated from its symbol by a blank line or an
-/// attribute/decorator, correct otherwise.
+/// Bounds how much of one node's source span becomes searchable FTS body
+/// text — a secondary guard against a pathologically large single span,
+/// now that data-file keys (the measured blow-up case) skip body text
+/// entirely. Slices on a char boundary, never splitting a UTF-8 sequence.
 #[cfg(feature = "fts")]
-const COMMENT_MARKERS: &[&str] = &["///", "//!", "//", "#", "/*", "*", "--"];
+const MAX_FTS_BODY_CHARS: usize = 4000;
 
-/// The byte range of line `idx` (0-indexed) — same offset technique
-/// `source_span` uses, kept separate since it addresses one line rather
-/// than a `line_start..=line_end` node span.
 #[cfg(feature = "fts")]
-fn nth_line<'a>(source: &'a str, line_starts: &[usize], idx: usize) -> Option<&'a str> {
-    let start = *line_starts.get(idx)?;
-    let end = line_starts.get(idx + 1).copied().unwrap_or(source.len());
-    Some(source[start..end].trim_end_matches(['\n', '\r']))
+fn cap_fts_body(body: &str) -> &str {
+    match body.char_indices().nth(MAX_FTS_BODY_CHARS) {
+        Some((byte_idx, _)) => &body[..byte_idx],
+        None => body,
+    }
 }
 
-/// Scans the lines immediately above `line_start` (1-indexed, matching
-/// `Node.line_start`) for a contiguous run of comment-marker-prefixed
-/// lines, stopping at the first blank or non-comment line. Returns them
-/// joined with spaces, oldest first.
-#[cfg(feature = "fts")]
-fn doc_comment_above(source: &str, line_starts: &[usize], line_start: u32) -> String {
-    let start_idx = line_start.saturating_sub(1) as usize;
-    let mut collected = Vec::new();
-    let mut idx = start_idx;
-    while idx > 0 {
-        idx -= 1;
-        let Some(line) = nth_line(source, line_starts, idx).map(str::trim) else {
-            break;
-        };
-        if line.is_empty() || !COMMENT_MARKERS.iter().any(|m| line.starts_with(m)) {
-            break;
-        }
-        collected.push(line);
+/// A data file's "symbol" is a JSON/YAML/TOML/properties key, whose span
+/// runs to its value's end — indexing that whole subtree as searchable
+/// body text is what let one 3 MB JSON file blow up a real index from
+/// 6.55 MiB to 41.77 MiB (measured, Phase 19). Each of those four
+/// `Language` variants now has its own feature (P19.9), so each check
+/// below is gated on its own rather than all four moving together.
+#[cfg(all(
+    feature = "fts",
+    any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    )
+))]
+fn is_data_file(path: &str) -> bool {
+    let lang = Language::from_path(Path::new(path));
+    #[cfg(feature = "lang-json")]
+    if matches!(lang, Some(Language::Json)) {
+        return true;
     }
-    collected.reverse();
-    collected.join(" ")
+    #[cfg(feature = "lang-yaml")]
+    if matches!(lang, Some(Language::Yaml)) {
+        return true;
+    }
+    #[cfg(feature = "lang-toml")]
+    if matches!(lang, Some(Language::Toml)) {
+        return true;
+    }
+    #[cfg(feature = "lang-properties")]
+    if matches!(lang, Some(Language::Properties)) {
+        return true;
+    }
+    false
+}
+
+#[cfg(all(
+    feature = "fts",
+    not(any(
+        feature = "lang-json",
+        feature = "lang-yaml",
+        feature = "lang-toml",
+        feature = "lang-properties"
+    ))
+))]
+fn is_data_file(path: &str) -> bool {
+    let _ = path;
+    false
 }
 
 /// Backfills `body`/`doc_comment` FTS text for every node in `for_each_node`,
@@ -691,8 +754,14 @@ fn stream_fts_text(
             source = fs::read_to_string(root.join(&node.path)).unwrap_or_default();
             line_starts = source_line_starts(&source);
         }
-        let body = source_span(&source, &line_starts, node.line_start, node.line_end)
-            .unwrap_or(&node.symbol);
+        let body = if is_data_file(&node.path) {
+            ""
+        } else {
+            cap_fts_body(
+                source_span(&source, &line_starts, node.line_start, node.line_end)
+                    .unwrap_or(&node.symbol),
+            )
+        };
         let doc_comment = doc_comment_above(&source, &line_starts, node.line_start);
         storage.upsert_fts_text(node.id, &node.symbol, &node.signature, body, &doc_comment)
     })
@@ -718,17 +787,6 @@ fn update_fts_text(
     stream_fts_text(root, &excluded_paths, storage, |f| {
         storage.for_each_node_in_paths(paths, f)
     })
-}
-
-#[cfg(any(feature = "vector", feature = "fts"))]
-fn source_line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(
-            source
-                .char_indices()
-                .filter_map(|(index, ch)| (ch == '\n').then_some(index + ch.len_utf8())),
-        )
-        .collect()
 }
 
 #[cfg(any(feature = "vector", feature = "fts"))]
@@ -807,7 +865,7 @@ pub(crate) fn full_reindex(
         budget.parse_chunk,
         budget.worker_threads,
         |rel, parsed| {
-            let nodes = parsed
+            let mut nodes = parsed
                 .symbols
                 .iter()
                 .map(|symbol| Node {
@@ -821,6 +879,7 @@ pub(crate) fn full_reindex(
                     signature: symbol.signature.clone(),
                 })
                 .collect::<Vec<_>>();
+            nodes.push(module_node(rel));
             (
                 nodes,
                 parsed.calls.clone(),
@@ -925,6 +984,13 @@ pub(crate) fn full_reindex(
     let promote_start = Instant::now();
     storage.commit_bulk_write()?;
     storage.checkpoint_wal()?;
+    let compact_ms = if std::env::var_os("WEAVE_COMPACT_REBUILD").is_some_and(|v| v == "1") {
+        let compact_start = Instant::now();
+        storage.compact()?;
+        compact_start.elapsed().as_millis()
+    } else {
+        0
+    };
     drop(storage);
     promote_rebuild(&rebuild_db, active_db)?;
     let promote_ms = promote_start.elapsed().as_millis();
@@ -935,7 +1001,7 @@ pub(crate) fn full_reindex(
             "timings files={} symbols={total_symbols} edges={total_edges} threads={} \
              nodes_ms={nodes_ms} project_index_ms={project_index_ms} edges_ms={edges_ms} \
              recreate_indexes_ms={recreate_indexes_ms} optional_ms={optional_ms} \
-             promote_ms={promote_ms} total_ms={total_ms}",
+             compact_ms={compact_ms} promote_ms={promote_ms} total_ms={total_ms}",
             files.len(),
             budget.worker_threads,
         );
