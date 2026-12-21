@@ -650,6 +650,9 @@ enum VectorAction {
     },
     /// Report whether the bge-small-en-v1.5 model files are downloaded
     Status,
+    /// Run the held-out code Recall@k/nDCG quality gate against the
+    /// downloaded bge-small-en-v1.5 model
+    Doctor,
 }
 
 /// Reports a command's failure exactly as `main` would have printed the
@@ -1005,6 +1008,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sha256_model,
             } => vector_cmd_pull_bge_model(&sha256_config, &sha256_tokenizer, &sha256_model)?,
             VectorAction::Status => vector_cmd_status(),
+            VectorAction::Doctor => vector_cmd_doctor()?,
         },
         #[cfg(not(feature = "vector-bge"))]
         Commands::Vector { .. } => feature_not_compiled("weave vector", "vector-bge"),
@@ -1107,6 +1111,24 @@ fn vector_cmd_status() {
         Ok(dir) => println!("{name}: {status} ({})", dir.display()),
         Err(e) => println!("{name}: {status} ({e})"),
     }
+}
+
+#[cfg(feature = "vector-bge")]
+fn vector_cmd_doctor() -> Result<(), Box<dyn std::error::Error>> {
+    let name = crate::vector_bge::BGE_SMALL_EN_V1_5;
+    let dir = crate::vector_bge::bge_model_dir(name)?;
+    let provider = weave_graph_store_sqlite::BgeEmbeddingProvider::load(
+        &dir.join("config.json"),
+        &dir.join("tokenizer.json"),
+        &dir.join("model.safetensors"),
+    )
+    .map_err(|e| format!("loading bge provider: {e}"))?;
+    let outcome = crate::vector_bge::run_doctor(&provider)?;
+    println!("{}", crate::vector_bge::render_doctor(name, &outcome));
+    if !outcome.pass() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[cfg(feature = "slm")]

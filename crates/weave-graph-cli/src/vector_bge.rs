@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use weave_graph_core::embedding::EmbeddingProvider;
+
 pub(crate) const BGE_SMALL_EN_V1_5: &str = "bge-small-en-v1.5";
 
 pub(crate) struct BgeAsset {
@@ -130,6 +132,178 @@ pub(crate) fn pull_bge_small_en_v1_5(
         pull_asset(asset.url, sha, &dir.join(asset.file_name))?;
     }
     Ok(dir)
+}
+
+/// One held-out query: a natural-language question plus the one corpus
+/// snippet id it should retrieve above every distractor.
+pub(crate) struct HeldOutQuery {
+    pub(crate) query: &'static str,
+    pub(crate) relevant_id: &'static str,
+}
+
+/// Small, fixed code corpus (id, snippet) the held-out queries are ranked
+/// against. Synthetic rather than this repo's own source — a fixed corpus
+/// keeps the gate's pass/fail stable across refactors, mirroring
+/// `slm::HELD_OUT`'s own synthetic symbol tables.
+pub(crate) const CORPUS: [(&str, &str); 10] = [
+    (
+        "auth_login",
+        "fn login(username: &str, password: &str) -> Result<Session, AuthError> { verify_credentials(username, password)?; create_session(username) }",
+    ),
+    (
+        "auth_jwt",
+        "fn verify_jwt(token: &str, secret: &[u8]) -> Result<Claims, JwtError> { decode_and_validate(token, secret) }",
+    ),
+    (
+        "pdf_render",
+        "fn render_invoice_pdf(order: &Order) -> Vec<u8> { let mut doc = PdfDocument::new(); doc.add_page(order.to_layout()); doc.finish() }",
+    ),
+    (
+        "csv_export",
+        "fn export_rows_to_csv(rows: &[Row], path: &Path) -> io::Result<()> { let mut writer = csv::Writer::from_path(path)?; for row in rows { writer.serialize(row)?; } Ok(()) }",
+    ),
+    (
+        "http_retry",
+        "fn fetch_with_retry(url: &str, max_attempts: u32) -> Result<Response, HttpError> { for _ in 0..max_attempts { if let Ok(r) = http_get(url) { return Ok(r); } } Err(HttpError::Exhausted) }",
+    ),
+    (
+        "cache_lru",
+        "struct LruCache<K, V> { map: HashMap<K, V>, order: VecDeque<K>, capacity: usize }",
+    ),
+    (
+        "graph_bfs",
+        "fn breadth_first_search(graph: &Graph, start: NodeId) -> Vec<NodeId> { let mut queue = VecDeque::from([start]); let mut visited = HashSet::new(); visited.insert(start); while let Some(n) = queue.pop_front() { for next in graph.neighbors(n) { if visited.insert(next) { queue.push_back(next); } } } visited.into_iter().collect() }",
+    ),
+    (
+        "sql_migration",
+        "fn apply_migration(conn: &Connection, migration: &Migration) -> Result<(), MigrationError> { conn.execute_batch(&migration.sql) }",
+    ),
+    (
+        "image_resize",
+        "fn resize_thumbnail(image: &DynamicImage, width: u32, height: u32) -> DynamicImage { image.resize(width, height, FilterType::Lanczos3) }",
+    ),
+    (
+        "rate_limiter",
+        "fn allow_request(bucket: &mut TokenBucket, now: Instant) -> bool { bucket.refill(now); bucket.try_consume(1) }",
+    ),
+];
+
+pub(crate) const HELD_OUT: [HeldOutQuery; 6] = [
+    HeldOutQuery {
+        query: "who logs a user in with a password",
+        relevant_id: "auth_login",
+    },
+    HeldOutQuery {
+        query: "check a JSON web token signature",
+        relevant_id: "auth_jwt",
+    },
+    HeldOutQuery {
+        query: "generate a PDF for an invoice",
+        relevant_id: "pdf_render",
+    },
+    HeldOutQuery {
+        query: "write table rows out as CSV",
+        relevant_id: "csv_export",
+    },
+    HeldOutQuery {
+        query: "retry an HTTP request on failure",
+        relevant_id: "http_retry",
+    },
+    HeldOutQuery {
+        query: "shrink an image to a thumbnail",
+        relevant_id: "image_resize",
+    },
+];
+
+/// Top-k cutoff for both Recall@k and nDCG@k.
+const K: usize = 3;
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm_a == 0.0 || norm_b == 0.0 {
+        0.0
+    } else {
+        dot / (norm_a * norm_b)
+    }
+}
+
+pub(crate) struct DoctorOutcome {
+    pub(crate) recall_at_k: f64,
+    pub(crate) ndcg_at_k: f64,
+    pub(crate) failures: Vec<String>,
+}
+
+impl DoctorOutcome {
+    /// Requires every held-out query to retrieve its relevant snippet
+    /// within the top `K`: the quality bar Phase 8's hold note requires
+    /// before neural semantic search can be a production claim.
+    pub(crate) fn pass(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+/// Embeds the fixed corpus once, then ranks it by cosine similarity
+/// against each held-out query's embedding. Binary relevance (exactly one
+/// relevant snippet per query) makes the ideal DCG always `1.0`, so
+/// nDCG@k reduces to `1 / log2(rank + 2)` when the hit lands in the top
+/// `K`, and `0` otherwise.
+pub(crate) fn run_doctor(provider: &dyn EmbeddingProvider) -> Result<DoctorOutcome, String> {
+    let corpus_vecs: Vec<(&str, Vec<f32>)> = CORPUS
+        .iter()
+        .map(|(id, text)| {
+            provider
+                .embed(text)
+                .map(|v| (*id, v))
+                .map_err(|e| e.to_string())
+        })
+        .collect::<Result<_, _>>()?;
+
+    let mut hits = 0usize;
+    let mut ndcg_sum = 0.0;
+    let mut failures = Vec::new();
+    for q in HELD_OUT.iter() {
+        let qvec = provider.embed_query(q.query).map_err(|e| e.to_string())?;
+        let mut ranked: Vec<(&str, f32)> = corpus_vecs
+            .iter()
+            .map(|(id, v)| (*id, cosine(&qvec, v)))
+            .collect();
+        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let rank = ranked.iter().position(|(id, _)| *id == q.relevant_id);
+        match rank {
+            Some(r) if r < K => {
+                hits += 1;
+                ndcg_sum += 1.0 / (r as f64 + 2.0).log2();
+            }
+            _ => failures.push(format!("{:?}: {} not in top {K}", q.query, q.relevant_id)),
+        }
+    }
+    let total = HELD_OUT.len() as f64;
+    Ok(DoctorOutcome {
+        recall_at_k: hits as f64 / total,
+        ndcg_at_k: ndcg_sum / total,
+        failures,
+    })
+}
+
+/// The `weave vector doctor` report, formatted to match `slm`'s doctor
+/// output shape.
+pub(crate) fn render_doctor(model_id: &str, outcome: &DoctorOutcome) -> String {
+    let mut out = format!(
+        "model: {model_id}\nRecall@{K}            {:.0}% (target 100%)\nnDCG@{K}               {:.3}\n",
+        outcome.recall_at_k * 100.0,
+        outcome.ndcg_at_k,
+    );
+    for failure in &outcome.failures {
+        out.push_str(&format!("✗ {failure}\n"));
+    }
+    out.push_str(if outcome.pass() {
+        "→ PASS"
+    } else {
+        "→ FAIL"
+    });
+    out
 }
 
 #[cfg(test)]

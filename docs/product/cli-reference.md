@@ -334,9 +334,11 @@ Downloads and reports on the offline `BAAI/bge-small-en-v1.5` embedding provider
 ```bash
 weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>
 weave vector status
+weave vector doctor
 ```
 
 - Each of the three files (`config.json`, `tokenizer.json`, `model.safetensors`) is downloaded only after its own explicit `--sha256-*` checksum is supplied — unverified weights are refused, same discipline as `weave slm pull`.
+- `weave vector doctor` runs the held-out code `Recall@3`/`nDCG@3` quality gate against the downloaded model (a fixed, synthetic query/snippet corpus, not this repo's own source), printing a PASS/FAIL report and exiting non-zero on failure.
 
 ### `weave hygiene` (feature: `hygiene`)
 
