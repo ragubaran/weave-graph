@@ -49,7 +49,7 @@ There are exactly two release tiers. Automated GitHub Releases (`.github/workflo
 Not release tiers, both built from source:
 
 - **Minimal core build** — `--no-default-features`, `12.84 MiB` on Linux `x86_64`: 8 core Tree-sitter languages + long-tail fallback extractor, SQLite WAL store, `CompactCsr`, `weave query`, `weave blast`, `weave import-scip`, `weave hooks`, 8 unconditional MCP tools. It is the size and memory envelope the CI budget gates measure.
-- **Optional add-ons** — `--features <flag>` on top of either tier (`+28 KiB` for `hygiene`): `hygiene` (AST + SimHash code hygiene), `notes`, `slm` (`weave ask` / `weave journal`), `http-compression`, and `github-auth` (which pulls in `rbac`, so it belongs on Custom). `framework-routes` is also a standalone opt-in on Standard (it ships by default on Custom). `python` (PyO3 wheel via `maturin`) is its own artifact.
+- **Optional add-ons** — `--features <flag>` on top of either tier (`+28 KiB` for `hygiene`, `+1.49 MiB` for `vector-bge`): `hygiene` (AST + SimHash code hygiene), `vector-bge` (offline `BAAI/bge-small-en-v1.5` semantic embeddings), `notes`, `slm` (`weave ask` / `weave journal`), `http-compression`, and `github-auth` (which pulls in `rbac`, so it belongs on Custom). `framework-routes` is also a standalone opt-in on Standard (it ships by default on Custom). `python` (PyO3 wheel via `maturin`) is its own artifact.
 
 ### 2.3 Runtime Topology Modes (`.weave/config.toml`)
 
@@ -91,6 +91,7 @@ staleness_policy = "warn"              # "warn" | "strict" | "ignore"
 
 [vector]                               # feature: vector (in `weave` & `weave-custom`)
 allow_mock = false                     # gates mock-fnv-v1 writes to vec_chunks (default: false)
+# provider = "bge"                     # opt-in learned embeddings (feature: vector-bge)
 
 [watch]                                # feature: watch (standalone opt-in)
 enabled = true
@@ -142,7 +143,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `slm` (generative extension) | Explicit-only local generative Q&A worker (building on Phase 2's shipped deterministic `weave ask` router); vision ingestion deferred | **Held (Product Decision)** |
 | **Phase 6** | CLI Turso Backend Selector | `turso` (library-only today) | User-facing CLI flag to select embedded `libSQL`; held because `rusqlite` outperforms `libSQL` by 15–25% and avoids dual-`sqlite3.c` symbol collisions | **Held (Product Decision)** |
 | **Phase 7** | Search Precision & Storage Tuning | Standard, Custom (`fts`) | FTS5 `body`/`doc_comment` + contentless-delete `content=''`, `contentless_delete=1`, fuzzy symbol suggestions, WAL checkpoint valve, literal grep fallback | **Delivered (`v1.0.1`)** |
-| **Phase 8** | Learned Semantic Embeddings (BGE) | `vector-bge` (learned model) | Offline checksum-verified `bge-small-en-v1.5` provider, CLI, and held-out `Recall@3`/`nDCG@3` quality gate (`weave vector doctor`) shipped and verified against real model weights (replaces mock-only `mock-fnv-v1` vector hashes) | **Held (Product Decision)** |
+| **Phase 8** | Learned Semantic Embeddings (BGE) | `vector-bge` (optional add-on) | Offline checksum-verified `bge-small-en-v1.5` provider (`[vector] provider = "bge"` across CLI & MCP `weave_search_semantic`), pull/status CLI, and held-out `Recall@3`/`nDCG@3` quality gate (`weave vector doctor`) | **Delivered (opt-in `vector-bge`)** |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `custom` (`federation`, `policy-lint`, `rbac`, `hub`) | Tri-state (`pass`/`fail`/`incomplete`) `weave verify` & `weave_verify`, git submodule drift filtering, `.weave/contracts.yml` | **Delivered (`v1.0.1`)** |
 | **Phase 10** | Agent Context Efficiency & SCIP Precision | Standard, Custom (`fts`; `framework-routes` add-on) | Cgroup-aware indexing budget, `weave_explore`, `weave_check_freshness`, `weave_find_all`, edge provenance, `weave import-scip`, route pilot | **Delivered (`v1.0.1`)** |
 | **Phase 11** | Consolidated Risk-Scored PR Review | `pr-review` (in `weave-custom`) | Single CI review artifact (`weave pr-review`) with severity/waive/fail-on, stacked branches, multi-lane scoring, JSON/HTML, run history | **Delivered (`v1.0.1`)** |
@@ -201,8 +202,12 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 - **Business Goal**: Maximize lexical search recall and minimize SQLite disk amplification on large codebases.
 - **Functional Scope**: Contentless-delete FTS5 (`content=''`, `contentless_delete=1`, eliminating `890 MiB` of duplicated text on `torvalds/linux`), `body`/`doc_comment` indexing, case-insensitive/Levenshtein symbol-resolution suggestions across CLI and MCP, growth-based WAL checkpointing, Python/Conda virtualenv marker exclusions (`pyvenv.cfg`, `conda-meta`), literal grep fallback on zero FTS hits, and `direct` vs. `metadata` evidence labels on semantic results.
 
-### Phase 8 — Learned Semantic Embeddings (`BAAI/bge-small-en-v1.5`) *(Held by Product Decision)*
-- **Business Scope**: Holds production claims of neural semantic code search pending product sign-off. All three engineering criteria have shipped behind the `vector-bge` feature, outside the core dependency closure: the offline, checksum-verified `BgeEmbeddingProvider` with its full model/tokenizer/quantization generation fingerprint (`weave vector pull-bge-model`, `weave vector status`); and a held-out code-query `Recall@3` / `nDCG@3` quality gate (`weave vector doctor`), which passes (`100%` / `1.000`) against the real published model weights. Lifting the hold itself remains a product decision.
+### Phase 8 — Learned Semantic Embeddings (`BAAI/bge-small-en-v1.5`) *(Delivered — Opt-In `vector-bge`)*
+- **Business Goal**: Provide 100% offline neural semantic code search for teams that build with `--features vector-bge`, without inflating default release binaries or imposing CPU embedding latency on structural/FTS workflows.
+- **Functional Scope**:
+  - Offline `BgeEmbeddingProvider` (`candle` BERT, 384-dim `[CLS]`-pooled, L2-normalized) with SHA-256 model fingerprint enforcement (`validate_model_id` rejects stale/mismatched vector indexes) and `[vector] provider = "bge"` routing across `weave index`, `weave search --semantic`, and MCP `weave_search_semantic`.
+  - Checksum-verified model management (`weave vector pull-bge-model` with caller-supplied SHA-256 digests and temp-file atomic install, plus `weave vector status`) and held-out `Recall@3` / `nDCG@3` quality gate (`weave vector doctor`, passing `100%` / `1.000` on real `BAAI/bge-small-en-v1.5` weights).
+  - Kept strictly opt-in (`--features vector-bge`, `+1.49 MiB` stripped binary delta; excluded from prebuilt `weave` / `weave-custom` archives) because CPU-only BGE indexing costs `~1,365×` more wall time than structural/FTS indexing (`2,894.8 s` on this repo's `1,259` chunks) and `weave vector doctor`'s fixed 10-snippet gate separates distinct topics rather than close paraphrases (measured in [`performancev2.md`](performancev2.md) §4).
 
 ### Phase 9 — Deterministic Verification & Submodule Contract Checking *(Delivered)*
 - **Business Goal**: Catch AI-hallucinated symbol calls and cross-submodule contract regressions deterministically before code enters review.

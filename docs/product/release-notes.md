@@ -1,5 +1,32 @@
 # Release Notes
 
+## `v1.0.3` — Opt-In Learned Semantic Embeddings (`vector-bge`)
+
+**Release**: tag `v1.0.3`, `release/v1.0.3` branch. Archives are built and published by `.github/workflows/release.yml` on tag push.
+
+### 1. Phase 8: Learned Embeddings (`--features vector-bge`)
+
+- **Offline BGE provider**: `BAAI/bge-small-en-v1.5` (384-dim, `[CLS]`-pooled, L2-normalized) runs locally on CPU via `candle`. Selected with `[vector] provider = "bge"` and used by `weave index`, `weave search --semantic`, and MCP `weave_search_semantic`.
+- **Checksummed model install**: `weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>` refuses any file whose sha256 doesn't match the digest you pass. Downloads go to an unpredictable temp file next to the destination, never a fixed `/tmp` path. `weave vector status` reports whether the files are installed.
+- **Model fingerprint**: the vector index records the sha256 of the model it was built with; querying with a different model is rejected.
+- **Held-out quality gate**: `weave vector doctor` reports `Recall@3`/`nDCG@3` on a fixed corpus and exits non-zero on failure. The real weights score `100%` / `1.000`. The corpus is easy enough that a hash provider also passes, so treat PASS as a topic-separation check.
+
+### 2. Packaging
+
+`vector-bge` is **not** in the prebuilt `weave` or `weave-custom` archives, which are built with the same `team`/`custom` feature sets as `v1.0.2`. Build from source with `--features team,vector-bge` or `--features custom,vector-bge`. It adds `+1.49 MiB` to the 8-language `team` binary (`13.69 MiB` → `15.19 MiB`), and CPU embedding makes indexing much slower (`2,894.8 s` for this repository's `1,259` chunks). Measurements: [`performancev2.md`](../performancev2.md) §4.
+
+### 3. Fixes
+
+- `weave_search_semantic` and `weave search --semantic` now honor the configured `[vector] provider` instead of always using the mock.
+- Long chunks are truncated to BERT's 512-token position limit instead of failing.
+- Closed a symlink/temp-file race in both the `slm` and `vector-bge` model downloads.
+
+### 4. Re-measured Performance
+
+Binary sizes, 500k-symbol envelope, and `kubernetes`/`linux` index time and size were re-measured on this code (`5154e33`) on the Linux VM: see [`performancev1.md`](../performancev1.md) §§1–7.
+
+---
+
 ## `v1.0.2` — Signed Build Provenance & Sigstore Release Signing
 
 **Published Release**: [GitHub Release `v1.0.2`](https://github.com/ragubaran/weave-graph/releases/tag/v1.0.2) (`release/v1.0.2` branch, 12 cross-platform binary archives + `SHA256SUMS.txt`).

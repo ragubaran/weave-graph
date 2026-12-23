@@ -24,6 +24,7 @@ Everything beyond the deterministic core is a Cargo feature; only `lang-extended
 | [`github-auth`](#github-token-identity) | Custom (hard dependency on `rbac`) | **Optional** even on `weave-custom` — not in its prebuilt binary | `--features github-auth` (pulls in `rbac` via Cargo feature unification) | GitHub API identity lookup from `WEAVE_GITHUB_TOKEN` |
 | [`pr-review`](#pr-review) | Custom | **Default** in `weave-custom` | `--features pr-review` | Consolidated, risk-scored PR review artifact (`weave pr-review`) with severity/waive/fail-on, stacked branches, JSON/HTML output, and run history |
 | [`hygiene`](#hygiene) | Standard, Custom | **Optional** — in neither prebuilt binary; add from source with `--features` | `--features hygiene` | Pluggable Tree-sitter AST + 40-dim SimHash code hygiene scorer (`weave hygiene`, `weave_hygiene`, `weave pr-review --hygiene`) |
+| [`vector-bge`](#vector-bge) | Standard, Custom | **Optional** — in neither prebuilt binary; add from source with `--features` | `--features vector-bge` (implies `vector`) | Offline learned embeddings (`BAAI/bge-small-en-v1.5`) selected by `[vector] provider = "bge"`; `weave vector pull-bge-model` / `status` / `doctor` |
 | [`python`](#python) | — (its own wheel, not a release tier) | N/A — its own build | `--features python` | PyO3 Python bindings wheel (`weave-graph-python`) for offline graph analytics |
 | [`turso`](#turso) | — (not a `weave-graph-cli` feature at all) | N/A | Library crate only, no `--features` flag exists for it | Embedded libSQL `Storage` implementation; not available through `weave` commands |
 | [`framework-routes`](#framework-routes) | Standard, Custom | **Default** in Custom (`custom`); **Optional** on Standard | `--features framework-routes` | Route/handler detection across Flask, Spring Boot, Axum, and Gin (`weave index`) |
@@ -252,7 +253,7 @@ Fast, offline lexical code search using SQLite FTS5:
 - **AST Synonym Expansion**: Automatically expands camelCase, snake_case, and language-specific conventions to maximize recall.
 - **Zero-Network Execution**: Instant symbol lookups without embedding models or cloud dependencies via `weave search "<query>"`.
 
-## `vector` (storage groundwork; learned semantic quality unverified)
+## `vector` (storage and retrieval; mock provider unless `vector-bge` is selected)
 
 Semantic code retrieval over AST-bounded chunks:
 
@@ -260,6 +261,15 @@ Semantic code retrieval over AST-bounded chunks:
 - **Vector Storage**: Integrated vector similarity search using `sqlite-vec` virtual tables. Index metadata records a model-plus-dimension fingerprint and rejects incompatible providers.
 - **Deterministic hybrid ranking**: Semantic CLI/MCP results fuse lexical and vector candidate ranks with stable tie-breaking; this does not certify learned-model quality.
 - **MCP tool (`weave_search_semantic`)**: exposes the same search to AI agents over MCP; a masked top hit is filtered out before the result is truncated to `limit`, never after, so it can't starve a visible runner-up out of a size-capped response — see [MCP Integration](mcp-integration.md).
+
+## `vector-bge`
+
+An optional learned embedding provider for `vector`: `BAAI/bge-small-en-v1.5` (384-dim, `[CLS]`-pooled, L2-normalized), run fully offline on CPU. Not in either prebuilt binary; build with `--features team,vector-bge` or `--features custom,vector-bge` (`+1.49 MiB` on the 8-language `team` build).
+
+- **Model install**: `weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>` downloads the three files and refuses any whose sha256 doesn't match the digest you supply. No checksum is hardcoded in the binary. `weave vector status` reports whether the files are present.
+- **Selection**: set `[vector] provider = "bge"` in `.weave/config.toml`. `weave index`, `weave search --semantic`, and MCP `weave_search_semantic` then all use BGE. The index stores a fingerprint of the exact model, so querying with a different model is rejected instead of returning wrong results.
+- **Quality gate**: `weave vector doctor` ranks a fixed 10-snippet corpus against 6 held-out queries and reports `Recall@3`/`nDCG@3`; the real weights score `100%` / `1.000`. The corpus topics barely overlap, so a non-semantic hash provider also passes. A PASS shows BGE separates distinct topics, not that it handles close paraphrases.
+- **Cost**: embedding is CPU-only. Indexing this repository's `crates/` (`1,259` chunks) took `2,894.8 s` with BGE vs. about `2 s` with the mock provider. Measurements are in [`performancev2.md`](../performancev2.md) §4.
 
 ## `turso` (library-only, not available in any CLI build)
 

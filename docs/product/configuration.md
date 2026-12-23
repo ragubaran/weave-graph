@@ -295,7 +295,7 @@ an index with an incompatible provider is rejected; rebuild the vector index
 after changing either value.
 
 - `[vector] allow_mock` _(boolean, default: `false`)_: Gates population of `vec_chunks` when the built-in `MockEmbeddingProvider` (`mock-fnv-v1`) is active. Keeping this `false` avoids writing placeholder FNV hashes during `weave index` on `--features team` / `--features custom` builds while keeping lexical FTS5 search active. Ignored when `provider` is set.
-- `[vector] provider` _(string, default: unset)_: Selects a real `EmbeddingProvider` instead of the mock. The only recognized value today is `"bge"` (feature `vector-bge`, held by product decision — see `docs/plan.md` Phase 8), which loads `BAAI/bge-small-en-v1.5` from `$XDG_CACHE_HOME/weave/bge/bge-small-en-v1.5/` after `weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>` (`weave vector status` reports whether the files are present). Unset falls back to `allow_mock`'s mock-or-skip behavior.
+- `[vector] provider` _(string, default: unset)_: Selects a real `EmbeddingProvider` instead of the mock. The only recognized value today is `"bge"` (opt-in feature `vector-bge`, not in the prebuilt `weave`/`weave-custom` archives — build from source with `--features team,vector-bge` or `--features custom,vector-bge`), which loads `BAAI/bge-small-en-v1.5` from `$XDG_CACHE_HOME/weave/bge/bge-small-en-v1.5/` after `weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>` (`weave vector status` reports whether the files are present). Unset falls back to `allow_mock`'s mock-or-skip behavior.
 
 ---
 

@@ -327,9 +327,11 @@ weave slm review-rules [--confirm <idx>] [--reject <idx>] [--path <dir>]
 weave journal [--since <ref>] [--path <dir>]
 ```
 
-### `weave vector` (feature: `vector-bge`, held by product decision — see `docs/plan.md` Phase 8)
+### `weave vector` (opt-in feature: `vector-bge`)
 
-Downloads and reports on the offline `BAAI/bge-small-en-v1.5` embedding provider's local files; selecting it still requires setting `[vector] provider = "bge"` in `.weave/config.toml` (§11 in the Configuration Reference).
+Downloads and reports on the offline `BAAI/bge-small-en-v1.5` embedding provider's local files; selecting it still requires setting `[vector] provider = "bge"` in `.weave/config.toml` (§11 in the Configuration Reference). Once selected, `weave index`, `weave search --semantic`, and the MCP `weave_search_semantic` tool all use it.
+
+`vector-bge` is not in the prebuilt `weave`/`weave-custom` archives. Build from source with `--features team,vector-bge` (or `custom,vector-bge`); it adds `+1.49 MiB` to the 8-language `team` binary. Embedding runs on CPU, so indexing with BGE is much slower than structural/FTS indexing (`2,894.8 s` for this repository's `1,259` chunks; see `docs/performancev2.md` §4).
 
 ```bash
 weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>
@@ -451,7 +453,7 @@ weave pr-review --base <ref> [--format md|json|html] [--out <file>] [--depth <n>
 | **Always available**    | `mode`               | `mode = "single"` or `"multiple"`                                                                                                                                             |
 |                         | `[storage]`          | `home = "/path/to/vault"` (also settable via `WEAVE_HOME`)                                                                                                                    |
 | **Standard** (`team`)   | `[federation]`       | `linked_repos = ["../repo-b"]`, `staleness_policy = "strict"` (`warn`/`strict`/`ignore`)                                                                                      |
-|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes); `provider = "bge"` (feature `vector-bge`, held by product decision) selects the real offline BGE provider instead |
+|                         | `[vector]`           | `allow_mock = false` (default; set `true` only to populate `vec_chunks` with deterministic `mock-fnv-v1` test hashes); `provider = "bge"` (opt-in feature `vector-bge`) selects the real offline BGE provider instead |
 |                         | `[watch]`            | `enabled = true`, `debounce_ms = 2000`, `blast_radius_ceiling = 200`                                                                                                          |
 |                         | `[report]` / `[viz]` | `format = "all"`, `auto_open = false`, `report_type = "static"`                                                                                                               |
 | **Optional add-ons**    | `[slm]`              | `model = "qwen2.5-coder-0.5b"`                                                                                                                                                |

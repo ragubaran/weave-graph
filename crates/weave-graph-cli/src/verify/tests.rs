@@ -701,13 +701,13 @@ fn detects_core_and_extended_languages_across_target_files() {
             fs::write(&p, "void h() {}\n").unwrap();
             p
         },
+        #[cfg(feature = "lang-extended")]
+        {
+            let p = dir.path().join("i.rb");
+            fs::write(&p, "def i\nend\n").unwrap();
+            p
+        },
     ];
-    #[cfg(feature = "lang-extended")]
-    files.push({
-        let p = dir.path().join("i.rb");
-        fs::write(&p, "def i\nend\n").unwrap();
-        p
-    });
     index(dir.path(), &files);
 
     let report = cmd_verify(dir.path(), None, None, false).unwrap();
