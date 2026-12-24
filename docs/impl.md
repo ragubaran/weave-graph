@@ -16,7 +16,7 @@
 | **Phase 3** | Self-Hosted Enterprise Governance | `M3.0–M3.10` | `custom` (`weave-custom`) | Query-layer RBAC + SCIM 2.0, `policy-lint`, `otel`, signed `hub-provenance`, `fts`/`vector`, waivers | ✅ **Done** (`v1.0.1`) |
 | **Phase 4** | Developer Performance, Review Evidence & CI Gates | `P4-A..P4-H` | Standard, Custom (`fts`; `http-compression` add-on) | `57 MiB <= 80 MiB` 500k RSS, `edges.spill`, `MAX_HEURISTIC_CANDIDATES=16`, lazy MCP CSR, `vector.allow_mock` gate | ✅ **Done** (`v1.0.1`) |
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `P5.1–P5.2` | `slm` (generative worker) | Explicit-only local Q&A worker & RBAC prompt guard (builds on M2.4 router); vision ingestion deferred | ⏸️ **Held** (Product Decision) |
-| **Phase 6** | CLI Turso Backend Selector | `P6.1` | `turso` (library-only today) | CLI backend selector deferred pending libSQL write parity and dual-`sqlite3.c` symbol isolation | ⏸️ **Held** (Product Decision) |
+| **Phase 6** | CLI Turso Backend Selector | `P6.1` | `turso` (library-only today) | CLI backend selector deferred until Turso ships a full-feature release and gains adoption (pending libSQL write parity and dual-`sqlite3.c` symbol isolation) | ⏸️ **Deferred** (Turso Full-Feature Release) |
 | **Phase 7** | Search Precision & Storage Tuning | `M7.1–M7.11` | Standard, Custom (`fts`) | Contentless-delete FTS5 (`content=''`, `contentless_delete=1`), fuzzy resolver, WAL checkpoint valve, grep fallback | ✅ **Done** (`v1.0.1`) |
 | **Phase 8** | Learned Semantic Embeddings (`bge-small-en-v1.5`) | `P8.1` | `vector-bge` (optional add-on) | Offline checksummed BGE provider (`[vector] provider = "bge"` across CLI & MCP), pull/status CLI, and held-out `Recall@3`/`nDCG@3` quality gate (`weave vector doctor`) verified against real weights | ✅ **Done** (opt-in `vector-bge`) |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `P9.1–P9.5` | `custom` (`federation`, `policy-lint`, `rbac`) | Tri-state `weave verify` & `weave_verify`, `.gitmodules` boundary contracts, `.weave/contracts.yml` | ✅ **Done** (`v1.0.1`) |
@@ -208,9 +208,9 @@
 
 ---
 
-## 6. Phase 6: CLI Turso Backend Selector ⏸️ Held
+## 6. Phase 6: CLI Turso Backend Selector ⏸️ Deferred (Until Turso Full-Feature Release)
 
-- [ ] **P6.1 — CLI Storage Selector (`--backend turso`)**: Held by product decision. `weave-graph-store-turso` (`M2.7`) is complete and tested at the library layer, but embedded `libSQL` currently measures ~15–25% slower on batch inserts than `rusqlite` and statically collides with `rusqlite`'s bundled `sqlite3.c` symbols if linked into a single CLI binary (`CORE-01` in [`docs/issues.md`](issues.md)).
+- [ ] **P6.1 — CLI Storage Selector (`--backend turso`)**: Deferred until Turso ships a full-feature release and gains adoption. `weave-graph-store-turso` (`M2.7`) is complete and tested at the library layer, but embedded `libSQL` currently measures ~15–25% slower on batch inserts than `rusqlite` and statically collides with `rusqlite`'s bundled `sqlite3.c` symbols if linked into a single CLI binary (`CORE-01` in [`docs/issues.md`](issues.md)).
 
 ---
 
@@ -427,5 +427,5 @@ flowchart LR
     P18 --> P19["Phase 19: Graph Accuracy, Footprint & Agent Skills ✅"]
     P7 --> P8["Phase 8: Learned BGE Embeddings ✅"]
     P2 -.-> P5["Phase 5: Generative Local Assistant ⏸️ Held"]
-    P2 -.-> P6["Phase 6: CLI Turso Selector ⏸️ Held"]
+    P2 -.-> P6["Phase 6: CLI Turso Selector ⏸️ Deferred (Turso Full-Feature)"]
 ```

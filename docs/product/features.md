@@ -284,7 +284,8 @@ migrations, same transaction discipline) — real, tested code
   `SqliteStorage` exclusively. `TursoStorage` is usable only as a library
   from external Rust code that depends on `weave-graph-store-turso` directly.
   There is no `[storage.turso]` config table and no CLI flag to select a backend.
-- **Integration status**: a future CLI selector requires a deliberate build
+- **Integration status**: deferred until Turso ships a full-feature release
+  and gains adoption. A future CLI selector also requires a deliberate build
   and distribution design (separate binary or build-matrix change), plus
   compatibility, performance, and recovery
   tests. It is not a supported runtime configuration today.

@@ -318,9 +318,10 @@ distribution is currently supported; do not configure
 opens `SqliteStorage`:
 
 - There is no `[storage.turso]` config table, no `sync_url`/`auth_token`/replication config, and no CLI flag to select a backend.
-- A future CLI selector requires a deliberate build/distribution design and its
-  own compatibility, performance, and recovery tests; it is not a runtime
-  configuration claim today.
+- A future CLI selector is deferred until Turso ships a full-feature release
+  and gains adoption; it will also require a deliberate build/distribution
+  design and its own compatibility, performance, and recovery tests. It is not
+  a runtime configuration claim today.
 
 ### What's Real Today
 

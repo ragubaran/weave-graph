@@ -141,7 +141,7 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 | **Phase 3** | Self-Hosted Enterprise Governance | `custom` (`rbac`, `policy-lint`, `otel`, `hub-provenance`, `fts`, `vector`) | Query-layer RBAC + SCIM 2.0, YAML boundary linting, OTLP trace overlays, signed hub registry, lexical/vector retrieval | **Delivered (`v1.0.1`)** |
 | **Phase 4** | Developer Performance, Review Evidence & CI Gates | Standard, Custom (`fts`; `http-compression` add-on) | `<80 MiB` 500k RSS (`57 MiB`), single-pass `edges.spill`, bounded fan-out, lazy MCP CSR, `weave blast` review bundle, gzip transport | **Delivered (`v1.0.1`)** |
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `slm` (generative extension) | Explicit-only local generative Q&A worker (building on Phase 2's shipped deterministic `weave ask` router); vision ingestion deferred | **Held (Product Decision)** |
-| **Phase 6** | CLI Turso Backend Selector | `turso` (library-only today) | User-facing CLI flag to select embedded `libSQL`; held because `rusqlite` outperforms `libSQL` by 15–25% and avoids dual-`sqlite3.c` symbol collisions | **Held (Product Decision)** |
+| **Phase 6** | CLI Turso Backend Selector | `turso` (library-only today) | User-facing CLI flag to select embedded `libSQL`; deferred until Turso ships a full-feature release and gains adoption (also pending write parity vs. `rusqlite` and dual-`sqlite3.c` symbol isolation) | **Deferred (Turso Full-Feature Release)** |
 | **Phase 7** | Search Precision & Storage Tuning | Standard, Custom (`fts`) | FTS5 `body`/`doc_comment` + contentless-delete `content=''`, `contentless_delete=1`, fuzzy symbol suggestions, WAL checkpoint valve, literal grep fallback | **Delivered (`v1.0.1`)** |
 | **Phase 8** | Learned Semantic Embeddings (BGE) | `vector-bge` (optional add-on) | Offline checksum-verified `bge-small-en-v1.5` provider (`[vector] provider = "bge"` across CLI & MCP `weave_search_semantic`), pull/status CLI, and held-out `Recall@3`/`nDCG@3` quality gate (`weave vector doctor`) | **Delivered (opt-in `vector-bge`)** |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `custom` (`federation`, `policy-lint`, `rbac`, `hub`) | Tri-state (`pass`/`fail`/`incomplete`) `weave verify` & `weave_verify`, git submodule drift filtering, `.weave/contracts.yml` | **Delivered (`v1.0.1`)** |
@@ -195,8 +195,8 @@ Every phase below maps 1-to-1 to the engineering delivery roadmap in [`docs/impl
 ### Phase 5 — Explicit On-Demand Generative Local Assistant *(Held by Product Decision)*
 - **Business Scope**: Extends Phase 2's shipped deterministic `weave ask` router with an explicit-invocation-only local generative Q&A worker (never invoked during indexing, watch, or MCP calls), enforcing RBAC before prompt assembly. Vision/diagram ingestion (`P5.2`) is independently deferred with no committed schedule.
 
-### Phase 6 — CLI Turso Storage Selector *(Held by Product Decision)*
-- **Business Scope**: Keeps `weave-graph-store-turso` as a tested Rust library crate while deferring any CLI `--backend turso` selector until embedded `libSQL` closes its 15–25% batch-insert gap against `rusqlite` and resolves static `sqlite3.c` symbol collisions within a single binary.
+### Phase 6 — CLI Turso Storage Selector *(Deferred Until Turso Full-Feature Release)*
+- **Business Scope**: Keeps `weave-graph-store-turso` as a tested Rust library crate while deferring any CLI `--backend turso` selector until Turso ships a full-feature release and gains adoption, embedded `libSQL` closes its 15–25% batch-insert gap against `rusqlite`, and static `sqlite3.c` symbol collisions within a single binary are resolved.
 
 ### Phase 7 — Search Precision & Storage Tuning *(Delivered)*
 - **Business Goal**: Maximize lexical search recall and minimize SQLite disk amplification on large codebases.
