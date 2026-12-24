@@ -16,9 +16,9 @@
 | **Phase 3** | Self-Hosted Enterprise Governance | `M3.0–M3.10` | `custom` (`weave-custom`) | Query-layer RBAC + SCIM 2.0, `policy-lint`, `otel`, signed `hub-provenance`, `fts`/`vector`, waivers | ✅ **Done** (`v1.0.1`) |
 | **Phase 4** | Developer Performance, Review Evidence & CI Gates | `P4-A..P4-H` | Standard, Custom (`fts`; `http-compression` add-on) | `57 MiB <= 80 MiB` 500k RSS, `edges.spill`, `MAX_HEURISTIC_CANDIDATES=16`, lazy MCP CSR, `vector.allow_mock` gate | ✅ **Done** (`v1.0.1`) |
 | **Phase 5** | Generative Local Assistant & Vision Ingestion | `P5.1–P5.2` | `slm` (generative worker) | Explicit-only local Q&A worker & RBAC prompt guard (builds on M2.4 router); vision ingestion deferred | ⏸️ **Held** (Product Decision) |
-| **Phase 6** | CLI Turso Backend Selector | `P6.1` | `turso` (library-only today) | CLI backend selector deferred pending libSQL write parity and dual-`sqlite3.c` symbol isolation | ⏸️ **Held** (Product Decision) |
+| **Phase 6** | CLI Turso Backend Selector | `P6.1` | `turso` (library-only today) | CLI backend selector deferred until Turso ships a full-feature release and gains adoption (pending libSQL write parity and dual-`sqlite3.c` symbol isolation) | ⏸️ **Deferred** (Turso Full-Feature Release) |
 | **Phase 7** | Search Precision & Storage Tuning | `M7.1–M7.11` | Standard, Custom (`fts`) | Contentless-delete FTS5 (`content=''`, `contentless_delete=1`), fuzzy resolver, WAL checkpoint valve, grep fallback | ✅ **Done** (`v1.0.1`) |
-| **Phase 8** | Learned Semantic Embeddings (`bge-small-en-v1.5`) | `P8.1` | `vector` (learned provider) | Offline checksummed BGE provider, generation fingerprint, and held-out code Recall@k gate | ⏸️ **Held** (Product Decision) |
+| **Phase 8** | Learned Semantic Embeddings (`bge-small-en-v1.5`) | `P8.1` | `vector-bge` (optional add-on) | Offline checksummed BGE provider (`[vector] provider = "bge"` across CLI & MCP), pull/status CLI, and held-out `Recall@3`/`nDCG@3` quality gate (`weave vector doctor`) verified against real weights | ✅ **Done** (opt-in `vector-bge`) |
 | **Phase 9** | Deterministic Verification & Submodule Contracts | `P9.1–P9.5` | `custom` (`federation`, `policy-lint`, `rbac`) | Tri-state `weave verify` & `weave_verify`, `.gitmodules` boundary contracts, `.weave/contracts.yml` | ✅ **Done** (`v1.0.1`) |
 | **Phase 10** | Agent Context Efficiency & SCIP Precision Import | `P10.1–P10.9` | Standard, Custom (`fts`; `framework-routes` add-on) | Cgroup v2 budget, `weave_explore`, `weave_check_freshness`, `weave_find_all`, provenance, `weave import-scip` | ✅ **Done** (`v1.0.1`) |
 | **Phase 11** | Consolidated Risk-Scored PR Review | `P11.1–P11.11` | `pr-review` (in `weave-custom`) | `weave pr-review` risk header, waivers, stacked branches, multi-lane, JSON/HTML, remote check, SQLite history | ✅ **Done** (`v1.0.1`) |
@@ -208,9 +208,9 @@
 
 ---
 
-## 6. Phase 6: CLI Turso Backend Selector ⏸️ Held
+## 6. Phase 6: CLI Turso Backend Selector ⏸️ Deferred (Until Turso Full-Feature Release)
 
-- [ ] **P6.1 — CLI Storage Selector (`--backend turso`)**: Held by product decision. `weave-graph-store-turso` (`M2.7`) is complete and tested at the library layer, but embedded `libSQL` currently measures ~15–25% slower on batch inserts than `rusqlite` and statically collides with `rusqlite`'s bundled `sqlite3.c` symbols if linked into a single CLI binary (`CORE-01` in [`docs/issues.md`](issues.md)).
+- [ ] **P6.1 — CLI Storage Selector (`--backend turso`)**: Deferred until Turso ships a full-feature release and gains adoption. `weave-graph-store-turso` (`M2.7`) is complete and tested at the library layer, but embedded `libSQL` currently measures ~15–25% slower on batch inserts than `rusqlite` and statically collides with `rusqlite`'s bundled `sqlite3.c` symbols if linked into a single CLI binary (`CORE-01` in [`docs/issues.md`](issues.md)).
 
 ---
 
@@ -230,9 +230,14 @@
 
 ---
 
-## 8. Phase 8: Learned Semantic Embeddings (`BAAI/bge-small-en-v1.5`) ⏸️ Held
+## 8. Phase 8: Learned Semantic Embeddings (`BAAI/bge-small-en-v1.5`) ✅ Done
 
-- [ ] **P8.1 — Production BGE Embedding Provider (`vector`)**: Held by product decision. Quantized `sqlite-vec` storage, generation metadata tables, and RBAC-filtered RRF (`M3.7`, `P4-F`) are complete; shipping neural semantic search awaits an approved offline model distribution spike, full tokenizer/pooling/quantization fingerprint, and held-out code `Recall@k` / `nDCG` quality gate.
+Quantized `sqlite-vec` storage, generation metadata tables, and RBAC-filtered RRF (`M3.7`, `P4-F`) were already complete going into this phase. Shipped as an opt-in source-build feature (`--features vector-bge`, `+1.49 MiB` stripped binary delta) outside default `team` / `custom` release archives so structural and FTS-only users pay zero binary or CPU-indexing overhead.
+
+- [x] **P8.1a — Offline BGE Embedding Provider (`vector-bge`)**: `BgeEmbeddingProvider` (`candle` BERT, `[CLS]`-pooled, L2-normalized, 384-dim, matching `vector`'s existing dimension) loads real `config.json`/`tokenizer.json`/`model.safetensors`, wired through `[vector] provider = "bge"` across `weave index`, `weave search --semantic`, and MCP `weave_search_semantic`. `fingerprint()` is a real computed sha256 of the loaded model file plus model id and dimension count — `vector.rs`'s existing `validate_model_id` rejects a query against an index built under a different model. Verified end-to-end (real forward pass, correct 384-dim L2-normalized output, relative-similarity check, and full self-repo CLI + MCP retrieval in [`performancev2.md`](performancev2.md) §4) against the real published `BAAI/bge-small-en-v1.5` weights.
+- [x] **P8.1b — Checksum-Verified Model Distribution (`weave vector pull-bge-model` / `weave vector status`)**: Downloads each asset into a securely-created, unpredictable temp file in the destination's own directory (no `/tmp` fallback, no symlink-followable fixed path) and verifies the caller-supplied sha256 before installing; no "known good" checksum is hardcoded in the binary — the caller supplies the publisher's digest every time, same discipline as `slm::pull_model`.
+- [x] **P8.1c — Held-Out Code `Recall@k` / `nDCG` Quality Gate (`weave vector doctor`)**: Ranks a fixed, synthetic 10-snippet corpus against 6 held-out natural-language queries by cosine similarity on the loaded provider's own embeddings; reports `Recall@3`/`nDCG@3` and a PASS/FAIL verdict, exiting non-zero on failure. Run against the real downloaded `bge-small-en-v1.5` weights: `Recall@3 = 100%`, `nDCG@3 = 1.000`, PASS.
+  - **Known limitation & opt-in boundary**: the fixed corpus's topics share almost no vocabulary, so a non-semantic FNV hash provider also passes (`Recall@3 = 100%`, `nDCG@3 = 0.938`; see `vector_bge::tests::mock_fnv_hash_embeddings_also_pass_the_held_out_gate`), meaning PASS shows the provider separates maximally-distinct topics rather than close paraphrases; and CPU-only BGE indexing costs `2,894.8 s` on `1,259` chunks (`~1,365×` mock) — see [`performancev2.md`](performancev2.md) §4.2–§4.3.
 
 ---
 
@@ -420,7 +425,7 @@ flowchart LR
     P9 --> P17["Phase 17: AI-Code Security Audits ✅"]
     P10 --> P18["Phase 18: Agent Token Efficiency & Precise Blast ✅"]
     P18 --> P19["Phase 19: Graph Accuracy, Footprint & Agent Skills ✅"]
+    P7 --> P8["Phase 8: Learned BGE Embeddings ✅"]
     P2 -.-> P5["Phase 5: Generative Local Assistant ⏸️ Held"]
-    P2 -.-> P6["Phase 6: CLI Turso Selector ⏸️ Held"]
-    P7 -.-> P8["Phase 8: Learned BGE Embeddings ⏸️ Held"]
+    P2 -.-> P6["Phase 6: CLI Turso Selector ⏸️ Deferred (Turso Full-Feature)"]
 ```

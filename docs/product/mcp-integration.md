@@ -192,7 +192,7 @@ flowchart LR
 | `weave_find_all` | Standard, Custom (`fts`) | Exhaustive, deterministic text search over every indexed symbol's body/doc comment, grouped by enclosing symbol — never a ranked top-N. | Adaptive |
 | `weave_pin_note` | Optional add-on (`notes`) | Pin persistent or ephemeral architectural context. | Low |
 | `weave_recall_notes` | Optional add-on (`notes`) | Retrieve live pinned notes (expired notes filtered). | Low |
-| `weave_search_semantic` | Standard, Custom (`vector`) | Optional vector similarity search over AST-bounded chunks. Learned semantic quality and ANN performance are not certified. | Adaptive |
+| `weave_search_semantic` | Standard, Custom (`vector`) | Optional vector similarity search over AST-bounded chunks. Uses learned `BAAI/bge-small-en-v1.5` embeddings when built with `vector-bge` and `[vector] provider = "bge"` is set; otherwise the mock provider. ANN performance is not certified. | Adaptive |
 | `weave_policy_lint` | Custom (`policy-lint`) | Evaluates `.weave/policy.yaml` architectural boundary rules against the indexed graph. | Adaptive |
 | `weave_hygiene` | Optional add-on (`hygiene`) | Evaluates Tree-sitter AST + 40-dim SimHash code hygiene (`score`, `rl_hygiene`, `archetype`, symbol-attributed `squiggles`), enforcing active `RbacGuard` visibility. | Low |
 
@@ -292,8 +292,9 @@ Reads all active notes pinned to symbols across the workspace. Expired ephemeral
 
 #### 12. `weave_search_semantic` *(Feature: `vector`)*
 Optional vector similarity search over AST-bounded source chunks, using the
-same provider as `weave search --semantic`. The current provider is mock
-groundwork; this tool is not a learned-quality or ANN guarantee.
+same provider as `weave search --semantic`. With `--features vector-bge` and
+`[vector] provider = "bge"`, that is the offline `BAAI/bge-small-en-v1.5`
+model; otherwise it is the mock provider. Not an ANN guarantee.
 - **Parameters**:
   - `query` *(string, **required**)*: Natural-language or code-shaped search query.
   - `limit` *(integer, optional, default: 5)*: Max hits to return.

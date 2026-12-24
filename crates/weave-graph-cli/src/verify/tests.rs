@@ -664,7 +664,7 @@ fn stale_submodule_references_reports_a_removed_and_a_changed_imported_symbol() 
 #[test]
 fn detects_core_and_extended_languages_across_target_files() {
     let dir = init_repo();
-    let mut files = vec![
+    let files = vec![
         write_source(dir.path(), "a", "pub fn a() {}\n"),
         {
             let p = dir.path().join("b.py");
@@ -701,13 +701,13 @@ fn detects_core_and_extended_languages_across_target_files() {
             fs::write(&p, "void h() {}\n").unwrap();
             p
         },
+        #[cfg(feature = "lang-extended")]
+        {
+            let p = dir.path().join("i.rb");
+            fs::write(&p, "def i\nend\n").unwrap();
+            p
+        },
     ];
-    #[cfg(feature = "lang-extended")]
-    files.push({
-        let p = dir.path().join("i.rb");
-        fs::write(&p, "def i\nend\n").unwrap();
-        p
-    });
     index(dir.path(), &files);
 
     let report = cmd_verify(dir.path(), None, None, false).unwrap();

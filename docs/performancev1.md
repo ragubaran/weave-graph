@@ -1,185 +1,237 @@
 # Weave Graph Performance & Profiling Analysis (v1)
 
-> **Test Environment**: Remote Linux x86_64 VM (`vmi3759337`), 6 vCPUs, 11 GiB RAM (`11,960 MiB`), 8 GiB swap, Rust `1.100.0`, `perf` `6.8.12`.  
-> **Revision**: Measured on `b971593` (after closing the 5-item §7 optimization roadmap: single-pass `edges.spill`, capped `AMBIGUOUS_HEURISTIC` fan-out, lazy CSR loading in `serve --mcp`, `vector.allow_mock` gate on `vec_chunks`, and contentless-delete FTS5 `content=''`, `contentless_delete=1`), compared directly against the pre-optimization baseline.
+> **Test Environment**: Remote Linux `x86_64` VM (`vmi3759337`, `Linux 6.8.0-149-generic`, 6 AMD EPYC vCPUs @ 2.0 GHz, `11,960 MiB` RAM, `8,191 MiB` swap, `rustc 1.100.0`, `perf 6.8.12`, SQLite `3.45.1` `dbstat`). Shared host; pre-run 1m/5m/15m load average recorded per run.  
+> **Revision**: Re-evaluated on **`5154e33`** (`2026-12-22` — carrying `v1.0.2`, Phases 18–19 `GRAPH-04`/`05`/`06` `<module>` anchor nodes and resolved file-level `IMPORTS` edges, `ROBUST-01` deep-AST stack handling, `P19.5` FTS5 tuning, `P19.9` per-language grammar features, `P19.12` `weave_imports` 9th base MCP tool, `viz`/`watch`/`framework-routes` tier defaults, and Phase 8 `vector-bge`), compared directly against the `v1.0.1` post-optimization baseline (`b971593`) and the pre-optimization baseline.
 
-> **Naming**: `weave-core`, `weave-team` and `weave-custom` below are `--no-default-features` (8-language) builds of the minimal, `team` and `custom` feature sets. Only `team` and `custom` correspond to a release tier (`weave`, `weave-custom`); `weave-core` is a size and memory profile, not a tier.
-
----
-
-## 1. Executive Summary (Post-Optimization `b971593`)
-
-1. **Compact Binary Footprint**: All 8-language (`--no-default-features`) builds remain under the `< 15 MiB` envelope on Linux x86_64 — `weave-core` is **`12.84 MiB`**, `weave-team` is **`13.45 MiB`**, `weave-custom` is **`13.89 MiB`**, and `custom,hygiene` is **`13.92 MiB`** (`+28.19 KiB` delta). The archives that actually ship keep Cargo defaults on (extended languages) and are larger: see §11.2. `team`/`custom` gained default features afterward; current sizes are in §12.12.
-2. **`kubernetes/kubernetes` (`383 MiB` / `32,124` files) — 21× Faster & 33× Smaller DB**:
-   - **Core build (`weave-core`)**: Indexing dropped from `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB (`91.8M` edges) to **`1m16.40s` (`76.39 s`)**, **`209.4 MiB`** peak RSS, and **`303.5 MiB`** `.weave/graph.db` (`1,750,686` edges).
-   - **Custom (`weave-custom`)**: Indexed `18,926` files (`211,159` symbols) in **`2m00.56s` (`120.51 s`)**, **`267.0 MiB`** peak RSS, and **`399.2 MiB`** `.weave/graph.db`.
-   - **MCP**: Went from `> 25 s` timeout to **`3.96 s`** (`core`, `111.6 MiB` RSS) and **`3.77 s`** (`custom`, `112.8 MiB` RSS).
-3. **`torvalds/linux` (`1.9 GiB` / `97,313` files) — Sub-1 GiB Core DB & 2.27× Smaller Custom DB**:
-   - **Core build (`weave-core`)**: Indexed `65,922` files (`1,363,307` symbols, `4,420,838` edges) in **`5m01.33s` (`301.27 s`)** (`-40.8%`), **`307.8 MiB`** peak RSS (`-42.4%`), and **`972.7 MiB`** (`< 1 GiB`) `.weave/graph.db`.
-   - **Custom (`weave-custom`)**: Indexed `65,931` files (`1,363,307` symbols, `4,422,142` edges) in **`8m46.20s` (`526.03 s`)** (`-24.2%`), **`1,261.4 MiB`** peak RSS, and **`1.31 GiB`** `.weave/graph.db` (**`2.27×` smaller** than `2.98 GiB`, eliminating `890 MiB` `symbol_fts_content` and `586 MiB` `vec_chunks`).
-4. **Sub-10 ms Local Accuracy & MCP Speed**: On a multi-language (Rust, TypeScript, Python) ground-truth corpus, `weave query callers(...)` achieved **100.0% recall (8/8 TP, 0 FN)** in **`7.46–9.06 ms`** per CLI call, and batched MCP calls averaged **`1.64–2.83 ms/call`**.
+> **Naming**: `weave-core`, `weave-team`, and `weave-custom` denote `--no-default-features` (8-core-language) builds of the minimal, `team`, and `custom` feature sets. `weave-shipped-team` (`weave`) and `weave-shipped-custom` (`weave-custom`) denote the published archive builds with Cargo defaults (`lang-extended`, all 29 Tree-sitter grammars) enabled. Only `team` and `custom` correspond to shipped release tiers; `weave-core` is the 8-language size and memory reference profile.
 
 ---
 
-## 2. Package / Binary Sizes (Linux x86_64)
+## 1. Executive Summary (`5154e33` Re-Evaluation vs. `b971593` & Pre-Optimization)
 
-Built with `cargo build --release -p weave-graph-cli --no-default-features ...` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`):
-
-| Build | Cargo Features | Binary Size (Bytes) | Binary Size (MiB) | Delta vs `core` |
-| :--- | :--- | ---: | ---: | ---: |
-| **Core build (`core`)** | `--no-default-features` | `13,465,904` | `12.84 MiB` | Baseline |
-| **Standard (`team`)** | `--no-default-features --features team` | `14,104,104` | `13.45 MiB` | `+623.24 KiB` |
-| **Custom (`custom`)** | `--no-default-features --features custom` | `14,566,984` | `13.89 MiB` | `+1.05 MiB` |
-| **Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` | `13.92 MiB` | `+1.08 MiB` (`+28.19 KiB` over `custom`) |
-
-These are 8-language builds, measured at revision `b971593`. `release.yml` builds without `--no-default-features`, so the published archives include the extended languages; their measured sizes are in §11.2. `team`/`custom` gained default features afterward (`viz`/`watch`; `custom` also `framework-routes`); see §12.12 for current sizes.
+1. **Binary Footprint Across Compact & Shipped Profiles**:
+   - **8-language compact (`--no-default-features`)**: All core/tier builds remain under `< 15 MiB` on Linux `x86_64` — `weave-core` **`12.98 MiB`** (`13,615,504` B), `weave-team` **`13.69 MiB`** (`14,357,000` B), `weave-custom` **`14.15 MiB`** (`14,838,632` B), and `custom,hygiene` **`14.18 MiB`** (`+30.09 KiB`). Opting into the opt-in `team,vector-bge` BERT inference stack brings the compact binary to **`15.19 MiB`** (`+1.49 MiB` over `weave-team`).
+   - **Published archives (`lang-extended` on, 29 grammars)**: `weave` (`team`) is **`44.56 MiB`** (`46,728,296` B) and `weave-custom` (`custom`) is **`45.02 MiB`** (`47,209,768` B; `45.05 MiB` with `hygiene`), well inside the `< 50 MiB` extended budget.
+2. **500k-Symbol Synthetic Envelope & Index Size (`5,000` files, `505,000` nodes incl. `5,000` `<module>` anchors)**:
+   - **`weave-core`**: Indexed in **`11.24 s`** at **`61.84 MiB`** (`63,324 KB`) peak RSS (`<= 80 MiB` Core Invariant 4 met), producing a **`92.29 MiB` (`96,768,000` B, `0.0%` free pages)** `.weave/graph.db`. A 200-query MCP `weave_impact_radius` session runs in **`3.12 ms/query`** (`13.25 MiB` RSS) for `direction="callees"` and **`23.93 ms/query`** (`24.91 MiB` RSS) for the new `direction="callers"` default (`P18.11`).
+   - **`weave-custom` (8-language, FTS5 enabled)**: Indexed in **`54.22 s`** at **`500.74 MiB`** peak RSS into a **`128.48 MiB` (`134,721,536` B)** `.weave/graph.db` (`+29.10 MiB` FTS5 structures; `0.00 MiB` `vec_chunks_*`).
+3. **`kubernetes/kubernetes` (`1218fe6f`, `384 MiB` working tree / `31,978` files) — Performance & Index Size**:
+   - **8-language `weave-core`**: **`1m25.47s` (`85.47 s`)**, **`231.68 MiB`** peak RSS, **`308.17 MiB`** `.weave/graph.db` (**`293.31 MiB` compacted**, `-4.8%`; `18,380` files, `229,901` nodes = `211,521` symbols + `18,380` `<module>`, `1,757,488` edges incl. `358` `IMPORTS` — vs. pre-optimization `~27m` / `~2.77 GiB` RSS / `9.86 GiB` DB).
+   - **8-language `weave-custom`**: **`2m23.09s` (`143.09 s`)**, **`282.71 MiB`** peak RSS, **`395.95 MiB`** `.weave/graph.db` (**`358.44 MiB` compacted**, `-9.5%` — **smaller** than `b971593`'s `399.2 MiB` despite `+18,380` `<module>` nodes because `symbol_fts_data` shrank from `59.79 MiB` to `54.52 MiB`).
+   - **Shipped `weave-custom` (`lang-extended` on)**: **`10m19.44s` (`619.44 s`)**, **`1,027.71 MiB`** peak RSS, **`1,260.12 MiB` (`1.231 GiB`)** `.weave/graph.db` (**`1,180.63 MiB` compacted**, `-6.3%`), indexing `27,164` files (`+8,220` YAML/JSON/config manifests → `1,268,482` nodes and `6,308,869` edges, of which `4,603,377` are `EXPLAINS_RATIONALE` doc-to-symbol links).
+4. **`torvalds/linux` (`015013480`, `1.9 GiB` working tree / `96,879` files) — Performance & Index Size**:
+   - **8-language `weave-core`**: **`5m50.09s` (`350.09 s`)**, **`335.05 MiB`** peak RSS, **`998.02 MiB` (`0.975 GiB`, `< 1 GiB`)** `.weave/graph.db` (**`947.79 MiB` compacted**, `-5.0%`; `65,930` files, `1,430,059` nodes = `1,364,129` symbols + `65,930` `<module>`, `4,552,569` edges incl. `8,364` `IMPORTS` and `11,347` Rust `REFERENCES`).
+   - **8-language `weave-custom`**: **`9m26.02s` (`566.02 s`)**, **`1,382.27 MiB`** peak RSS, **`1,341.82 MiB` (`1.310 GiB`, `1,407,000,576` B)** `.weave/graph.db` (**`1,273.05 MiB` / `1.243 GiB` compacted**, `-5.1%` — `2.2M` bytes smaller than `b971593`'s `1,409,253,376` B and **`2.27×` smaller** than pre-optimization `2.98 GiB`).
+   - **Shipped `weave-custom` (`lang-extended` on)**: **`14m07.40s` (`847.40 s`)**, **`1,889.47 MiB`** peak RSS, **`1,712.73 MiB` (`1.673 GiB`)** `.weave/graph.db` (**`1,551.68 MiB` / `1.515 GiB` compacted**, `-9.4%`; `74,235` files, `2,198,870` nodes, `4,573,268` edges).
+5. **100.0% Multi-Language `callers` Recall & Sub-6 ms Batched MCP Across All 6 Builds**: On the pinned Rust/TypeScript/Python ground-truth corpus, all 6 builds (`weave-core`, `weave-team`, `weave-custom`, `weave-custom-hygiene`, plus shipped `team` and `custom`) achieved **`8 / 8` (`100.0%` recall, `0` FN)**, verified the new `weave_imports` MCP tool (`100%` pass), and averaged **`1.59–10.89 ms/call`** across 5–8-call stdio MCP sessions.
 
 ---
 
-## 3. Large Repository Benchmarks (~500 MB & 1 GB+ Tiers)
+## 2. Package / Binary Sizes (Linux `x86_64`, Stripped Release)
+
+Built on `vmi3759337` with `cargo build --release -p weave-graph-cli --bin weave ...` (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`):
+
+| Profile & Build | Cargo Flags | `b971593` (`v1.0.1`) | `5154e33` (Current) | Current (MiB) | Delta vs. `core` (`5154e33`) |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| **Compact Core (`weave-core`)** | `--no-default-features` | `13,465,904` B (`12.84 MiB`) | `13,615,504` B | **`12.98 MiB`** | Baseline |
+| **Compact Standard (`weave-team`)** | `--no-default-features --features team` | `14,104,104` B (`13.45 MiB`) | `14,357,000` B | **`13.69 MiB`** | `+724.12 KiB` (`+0.71 MiB`) |
+| **Compact Custom (`weave-custom`)** | `--no-default-features --features custom` | `14,566,984` B (`13.89 MiB`) | `14,838,632` B | **`14.15 MiB`** | `+1,194.46 KiB` (`+1.17 MiB`) |
+| **Compact Custom + Hygiene** | `--no-default-features --features "custom,hygiene"` | `14,595,848` B (`13.92 MiB`) | `14,869,448` B | **`14.18 MiB`** | `+1,224.55 KiB` (`+30.09 KiB` over `custom`) |
+| **Compact Team + BGE (Opt-in P8)** | `--no-default-features --features "team,vector-bge"` | — | `15,922,736` B | **`15.19 MiB`** | `+2,253.16 KiB` (`+1.49 MiB` over `team`) |
+| **Shipped Standard (`weave`)** | `--features team` (`lang-extended` on) | `46,674,280` B (`44.51 MiB`) | `46,728,296` B | **`44.56 MiB`** | `+31.58 MiB` (21 extra grammars) |
+| **Shipped Custom (`weave-custom`)** | `--features custom` (`lang-extended` on) | `47,135,176` B (`44.95 MiB`) | `47,209,768` B | **`45.02 MiB`** | `+32.04 MiB` (`+0.46 MiB` over shipped `weave`) |
+| **Shipped Custom + Hygiene** | `--features "custom,hygiene"` (`lang-extended` on) | — | `47,240,552` B | **`45.05 MiB`** | `+32.07 MiB` (`+30.06 KiB` over shipped `custom`) |
+
+*(Note: After `b971593`, `team` gained `viz` and `watch` as defaults, `custom` gained `framework-routes` — see §12.12 — and `weave-graph-mcp` gained `weave_imports` as a 9th base tool — see §12.21.)*
+
+---
+
+## 3. Indexing Performance & Index-Size Benchmarks (`5154e33`)
 
 ### 3.1 Corpus Summary
 
-| Tier | Repository | Working Tree Size | Total Repo (incl. `.git`) | Total Files | Dominant Languages |
+| Scale Tier | Corpus | Commit | Working Tree | Total Clone (incl. `.git`) | Files on Disk | Dominant Languages |
+| :--- | :--- | :--- | ---: | ---: | ---: | :--- |
+| **Synthetic 500k** | `5,000 × 100` Rust fns | deterministic | `~14.2 MiB` | `~14.2 MiB` | `5,000` | Rust (`pub fn symbol_<id>() {}`) |
+| **Self-Index** | `weave-graph` (`crates/`) | `5154e33` | `4.0 MiB` | `4.0 MiB` | `343` | Rust, fixtures (TS/JS/Py/Java/Go/SQL/YAML/…) |
+| **~500 MB** | `kubernetes/kubernetes` | `1218fe6f` | `384 MiB` | `436 MiB` | `31,978` | Go (`pkg/`, `staging/`, `vendor/`), YAML/JSON/Markdown |
+| **~2 GB** | `torvalds/linux` | `015013480` | `1.9 GiB` | `2.1 GiB` | `96,879` | C (`drivers/`, `arch/`, `fs/`, `include/`), Rust (`rust/`), scripts, Kconfig/YAML |
+
+### 3.2 Synthetic 500k-Symbol & Self-Index (`weave-graph crates/`) Performance and Index Size
+
+| Corpus & Build | Indexed Files | Stored Nodes (`Real` + `<module>`) | Stored Edges (`IMPORTS`) | Wall-Clock | Peak RSS | `.weave/graph.db` (As Written) | Free Pages | Compacted (`VACUUM`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `500k` (`weave-core`, 8-lang) | `5,000` | `505,000` (`500,000` + `5,000`) | `0` (`0`) | **`11.24 s`** | **`61.84 MiB`** | **`92.29 MiB`** (`96,768,000` B) | `0.00%` | — |
+| `500k` (`weave-custom`, 8-lang) | `5,000` | `505,000` (`500,000` + `5,000`) | `0` (`0`) | `54.22 s` | `500.74 MiB` | **`128.48 MiB`** (`134,721,536` B) | `5.48%` | — |
+| `crates/` (`weave-core`, 8-lang) | `310` | `4,166` (`3,856` + `310`) | `25,272` (`1,413`) | `0.99 s` | `26.77 MiB` | **`5.00 MiB`** (`5,242,880` B) | `0.00%` | **`4.76 MiB`** (`-4.8%`) |
+| `crates/` (`weave-team`, 8-lang) | `310` | `4,166` (`3,856` + `310`) | `25,272` (`1,413`) | `1.66 s` | `28.83 MiB` | **`7.02 MiB`** (`7,356,416` B) | `10.63%` | — |
+| `crates/` (`weave-custom`, 8-lang) | `310` | `4,166` (`3,856` + `310`) | `25,272` (`1,413`) | `1.68 s` | `30.09 MiB` | **`7.02 MiB`** (`7,356,416` B) | `10.63%` | — |
+| `crates/` (`shipped-team`, 29-lang) | `343` | `4,755` (`4,412` + `343`) | `24,829` (`1,419`) | `1.67 s` | `52.14 MiB` | **`7.36 MiB`** (`7,712,768` B) | `12.27%` | — |
+| `crates/` (`shipped-custom`, 29-lang) | `343` | `4,755` (`4,412` + `343`) | `24,829` (`1,419`) | `1.74 s` | `54.14 MiB` | **`7.36 MiB`** (`7,712,768` B) | `12.27%` | **`6.15 MiB`** (`-16.4%`) |
+
+- **Exact tier parity**: On identical language sets, `team` and `custom` produce byte-for-byte identical `.weave/graph.db` files (`7,356,416` B on 8-language; `7,712,768` B on 29-language), confirming Core Invariant 8 (enterprise features add zero extraction or storage bloat when unexercised).
+- **500k MCP 200-query session (`weave-core`)**: `weave_impact_radius` with `direction="callees"` completed 200 calls in `623.8 ms` (**`3.12 ms/query`**, **`13.25 MiB`** peak RSS); with `direction="callers"` (`P18.11` default) it completed in `4,785.2 ms` (**`23.93 ms/query`**, **`24.91 MiB`** peak RSS). Both pass the `<= 80 MiB` budget.
+
+### 3.3 Large-Repository Indexing Speed, Peak RSS, and Index Size (`5154e33`)
+
+| Repository & Build | Load Avg (1m) | Indexed Files | Stored Nodes (`Real` + `<module>`) | Stored Edges (`IMPORTS` / `EXPLAINS`) | Wall-Clock Time | Peak RSS | `.weave/graph.db` (As Written) | Free Pages | Compacted (`VACUUM`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `kubernetes` (`weave-core`, 8-lang) | `3.36` | `18,380` | `229,901` (`211,521` + `18,380`) | `1,757,488` (`358` / `0`) | **`1m25.47s`** (`85.47 s`) | **`231.68 MiB`** | **`308.17 MiB`** (`323,141,632` B) | `0.00%` | **`293.31 MiB`** (`-4.8%`, `4.97 s`) |
+| `kubernetes` (`weave-custom`, 8-lang) | `7.37` | `18,944` | `230,465` (`212,085` + `18,380`) | `1,829,727` (`358` / `72,239`) | **`2m23.09s`** (`143.09 s`) | **`282.71 MiB`** | **`395.95 MiB`** (`415,178,752` B) | `4.70%` | **`358.44 MiB`** (`-9.5%`, `4.10 s`) |
+| `kubernetes` (`shipped-custom`, 29-lang) | `3.97` | `27,164` | `1,268,482` (`1,241,882` + `26,600`) | `6,308,869` (`458` / `4,603,377`) | **`10m19.44s`** (`619.44 s`) | **`1,027.71 MiB`** | **`1,260.12 MiB`** (`1.231 GiB`) | `1.18%` | **`1,180.63 MiB`** (`1.153 GiB`, `-6.3%`) |
+| `torvalds/linux` (`weave-core`, 8-lang) | `1.66` | `65,930` | `1,430,059` (`1,364,129` + `65,930`) | `4,552,569` (`8,364` / `0`) | **`5m50.09s`** (`350.09 s`) | **`335.05 MiB`** | **`998.02 MiB`** (`0.975 GiB`) | `0.00%` | **`947.79 MiB`** (`-5.0%`, `22.64 s`) |
+| `torvalds/linux` (`weave-custom`, 8-lang) | `3.74` | `65,939` | `1,430,068` (`1,364,138` + `65,930`) | `4,553,875` (`8,364` / `1,306`) | **`9m26.02s`** (`566.02 s`) | **`1,382.27 MiB`** | **`1,341.82 MiB`** (`1.310 GiB`) | `1.05%` | **`1,273.05 MiB`** (`1.243 GiB`, `-5.1%`) |
+| `torvalds/linux` (`shipped-custom`, 29-lang) | `4.01` | `74,235` | `2,198,870` (`2,124,644` + `74,226`) | `4,573,268` (`8,709` / `1,453`) | **`14m07.40s`** (`847.40 s`) | **`1,889.47 MiB`** | **`1,712.73 MiB`** (`1.673 GiB`) | `5.40%` | **`1,551.68 MiB`** (`1.515 GiB`, `-9.4%`) |
+
+### 3.4 Multi-Revision Comparison (Pre-Optimization → `b971593` `v1.0.1` → `5154e33` Current)
+
+| Benchmark (8-lang 1-to-1) | Metric | Pre-Optimization | `b971593` (`v1.0.1`) | `5154e33` (Current) | Net Change & Explanation |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| **~500 MB** | `kubernetes/kubernetes` (`--depth 1`) | `383 MiB` | `435 MiB` | `32,124` | Go (`vendor/`, `staging/`, `pkg/`) |
-| **1 GB+** | `torvalds/linux` (`--depth 1`) | `1.9 GiB` | `2.1 GiB` | `97,313` | C (`drivers/`, `arch/`, `fs/`), headers, Rust, Python |
+| `kubernetes` (`weave-core`) | Wall-clock time | `~27m` | `1m16.40s` (`76.39 s`) | **`1m25.47s`** (`85.47 s`) | **`~19.0×` faster** than pre-opt (`+18,380` `<module>` nodes + higher shared-VM load `3.36`) |
+| `kubernetes` (`weave-core`) | Peak RSS | `~2.77 GiB` | `209.4 MiB` | **`231.68 MiB`** | **`12.2×` lower RSS** than pre-opt (`+22.3 MiB` for `<module>` + expanded Rust/Go items) |
+| `kubernetes` (`weave-core`) | `.weave/graph.db` | `9.86 GiB` (`91.8M` edges) | `303.5 MiB` (`1.75M` edges) | **`308.17 MiB`** (`293.31 MiB` compact) | **`32.8×` smaller DB** than pre-opt (`+4.67 MiB` for `+18,742` nodes & `+6,802` edges) |
+| `kubernetes` (`weave-custom`) | `.weave/graph.db` | — | `399.2 MiB` (`418.6 MB`) | **`395.95 MiB`** (`358.44 MiB` compact) | **`-3.25 MiB` smaller** than `b971593` (`symbol_fts_data` shrank `59.79` → `54.52 MiB`) |
+| `torvalds/linux` (`weave-core`) | Wall-clock time | `8m28.83s` (`508.68 s`) | `5m01.33s` (`301.27 s`) | **`5m50.09s`** (`350.09 s`) | **`1.45×` faster** (`-31.2%`) than pre-opt; indexes `+66,752` nodes & `+131,731` new edges (`IMPORTS` + `REFERENCES`) |
+| `torvalds/linux` (`weave-core`) | Peak RSS | `534.6 MiB` | `307.8 MiB` | **`335.05 MiB`** | **`-37.3%` RSS** vs. pre-opt |
+| `torvalds/linux` (`weave-core`) | `.weave/graph.db` | `1.16 GiB` | `972.7 MiB` | **`998.02 MiB`** (`947.79 MiB` compact) | **Stays `< 1 GiB`** (`0.975 GiB` uncompacted, `0.926 GiB` compacted) |
+| `torvalds/linux` (`weave-custom`) | `.weave/graph.db` | `2.98 GiB` | `1.31 GiB` (`1,409.3 MB`) | **`1.310 GiB`** (`1,407.0 MB` / `1.243 GiB` compact) | **`2.27×` smaller** than pre-opt (`-2.25 MB` smaller than `b971593` despite `+66.8k` nodes & `+131.7k` edges) |
 
-### 3.2 Indexing Speed, Peak RSS, and Index Size (`b971593`)
+### 3.5 `WEAVE_INDEX_TIMINGS=1` Stage Breakdown (`5154e33`, 6 threads)
 
-| Repository & Tier | Indexed Files | Symbols | Edges | Wall-Clock Time | Peak RSS | `.weave/graph.db` Size |
+| Pipeline Stage (`ms`) | `k8s` (`core`) | `k8s` (`custom`) | `k8s` (`shipped`) | `linux` (`core`) | `linux` (`custom`) | `linux` (`shipped`) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `kubernetes` (`weave-core`) | `18,369` | `211,159` | `1,750,686` | `1m16.40s` (`76.39 s`) | `209.4 MiB` (`214,468 KB`) | `303.5 MiB` (`318,271,488 B`) |
-| `kubernetes` (`weave-custom`) | `18,926` | `211,716` | `1,821,171` | `2m00.56s` (`120.51 s`) | `267.0 MiB` (`273,408 KB`) | `399.2 MiB` (`418,611,200 B`) |
-| `torvalds/linux` (`weave-core`) | `65,922` | `1,363,307` | `4,420,838` | `5m01.33s` (`301.27 s`) | `307.8 MiB` (`315,224 KB`) | `972.7 MiB` (`1,019,981,824 B`) |
-| `torvalds/linux` (`weave-custom`) | `65,931` | `1,363,307` | `4,422,142` | `8m46.20s` (`526.03 s`) | `1,261.4 MiB` (`1,291,720 KB`) | `1.31 GiB` (`1,409,253,376 B`) |
+| `nodes_ms` | `54,063` (`64.4%`) | `62,181` (`43.7%`) | `106,241` (`17.2%`) | `220,744` (`63.7%`) | `198,680` (`35.2%`) | `253,335` (`30.1%`) |
+| `project_index_ms` | `1,117` (`1.3%`) | `1,259` (`0.9%`) | `4,938` (`0.8%`) | `7,066` (`2.0%`) | `6,696` (`1.2%`) | `36,673` (`4.4%`) |
+| `edges_ms` | `24,823` (`29.6%`) | `26,067` (`18.3%`) | `31,012` (`5.0%`) | `88,489` (`25.5%`) | `78,867` (`14.0%`) | `77,764` (`9.2%`) |
+| `recreate_indexes_ms` | `3,538` (`4.2%`) | `3,264` (`2.3%`) | `8,803` (`1.4%`) | `27,828` (`8.0%`) | `14,118` (`2.5%`) | `17,195` (`2.0%`) |
+| `optional_ms` (FTS5 + docs) | `0` (`0.0%`) | `47,357` (`33.3%`) | `455,889` (`73.7%`) | `0` (`0.0%`) | `258,721` (`45.8%`) | `449,631` (`53.5%`) |
+| `promote_ms` | `382` (`0.5%`) | `2,056` (`1.4%`) | `11,341` (`1.8%`) | `2,317` (`0.7%`) | `7,396` (`1.3%`) | `6,431` (`0.8%`) |
+| **`total_ms`** | **`83,947`** | **`142,212`** | **`618,248`** | **`346,566`** | **`564,514`** | **`841,055`** |
 
-### 3.3 Before vs. After Optimization Comparison
+### 3.6 Large-Repo Query & MCP Session Latency / Peak RSS (`5154e33`)
 
-| Benchmark | Metric | Pre-Optimization | Post-Optimization (`b971593`) | Improvement |
-| :--- | :--- | ---: | ---: | :--- |
-| `kubernetes` (`core`) | Wall-clock time | `~27m` | `1m16.40s` | **`~21.2×` faster** |
-| `kubernetes` (`core`) | Peak RSS | `~2.77 GiB` | `209.4 MiB` | **`13.5×` lower RSS** |
-| `kubernetes` (`core`) | `.weave/graph.db` | `9.86 GiB` (`91.8M` edges) | `303.5 MiB` (`1.75M` edges) | **`33.3×` smaller DB** |
-| `kubernetes` (`core`) | MCP `weave_repo_map` | `> 25 s` timeout | `3.96 s` (`111.6 MiB` RSS) | **Timeout eliminated** |
-| `torvalds/linux` (`core`) | Wall-clock time | `8m28.83s` (`508.68 s`) | `5m01.33s` (`301.27 s`) | **`1.69×` faster** (`-40.8%`) |
-| `torvalds/linux` (`core`) | Pass 2 (`edges_ms`) | `232,898 ms` | `72,901 ms` | **`3.19×` faster** (`edges.spill`) |
-| `torvalds/linux` (`core`) | Peak RSS | `534.6 MiB` | `307.8 MiB` | **`-42.4%` RSS** |
-| `torvalds/linux` (`core`) | `.weave/graph.db` | `1.16 GiB` | `972.7 MiB` | **`-18.1%` DB** (`< 1 GiB`) |
-| `torvalds/linux` (`custom`) | Wall-clock time | `11m34.52s` (`694.30 s`) | `8m46.20s` (`526.03 s`) | **`1.32×` faster** (`-24.2%`) |
-| `torvalds/linux` (`custom`) | `.weave/graph.db` | `2.98 GiB` | `1.31 GiB` | **`2.27×` smaller DB** (`-56.0%`) |
-| `torvalds/linux` (`core`/`custom`) | MCP session | `20.10 s` / `23.70 s` | `13.34 s` / `15.55 s` | **`-33.6%` / `-34.4%` latency** |
+Queries below target a deterministic mid-degree symbol (`25` direct callers: `remoteImageService::PullImage` on `kubernetes`; `smack_privileged` on `torvalds/linux`) so `callers(...)` measures typical symbol traversal rather than kernel-wide logging hubs (`printk` / `mutex_lock`, analyzed separately in §12.18). MCP sessions execute `initialize` + `weave_repo_map` + `weave_file_api` + `weave_imports` + `weave_trace_calls` (5 requests on `core`, plus `weave_find_all` and `weave_impact_radius(direction:"callees")` = 7 requests on `custom` / `shipped-custom`):
 
-### 3.4 `WEAVE_INDEX_TIMINGS=1` Stage Breakdown (`b971593`, 6 threads)
-
-| Pipeline Stage | `k8s` (`core`) | `k8s` (`custom`) | `linux` (`core`) | `linux` (`custom`) |
-| :--- | ---: | ---: | ---: | ---: |
-| `nodes_ms` | `45,008` (`62.7%`) | `47,279` (`39.5%`) | `202,409` (`68.8%`) | `202,870` (`38.7%`) |
-| `project_index_ms` | `949` (`1.3%`) | `755` (`0.6%`) | `6,767` (`2.3%`) | `5,641` (`1.1%`) |
-| `edges_ms` | `22,230` (`31.0%`) | `24,283` (`20.3%`) | `72,901` (`24.8%`) | `72,564` (`13.8%`) |
-| `recreate_indexes_ms` | `3,272` (`4.6%`) | `3,473` (`2.9%`) | `11,220` (`3.8%`) | `11,600` (`2.2%`) |
-| `optional_ms` (FTS5) | `0` (`0.0%`) | `41,665` (`34.8%`) | `0` (`0.0%`) | `224,508` (`42.8%`) |
-| `promote_ms` | `305` (`0.4%`) | `2,217` (`1.9%`) | `1,019` (`0.3%`) | `7,379` (`1.4%`) |
-| **`total_ms`** | **`71,800`** | **`119,703`** | **`294,373`** | **`524,583`** |
-
-### 3.5 Large-Repo Query & MCP Latency / RSS (`b971593`)
-
-| Repository & Tier | `query callers` | `query callees` | `query impact` | MCP Session | MCP Peak RSS |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `kubernetes` (`core`) | `0.00 s` (`5.5 MiB`) | `3.48 s` (`30.0 MiB`) | `3.53 s` (`30.0 MiB`) | `3,960.1 ms` (4 calls) | `111.6 MiB` (`114,280 KB`) |
-| `kubernetes` (`custom`) | `0.00 s` (`6.4 MiB`) | `3.07 s` (`31.5 MiB`) | `3.09 s` (`31.6 MiB`) | `3,771.7 ms` (6 calls) | `112.8 MiB` (`115,500 KB`) |
-| `torvalds/linux` (`core`) | `31.36 s` (`102.1 MiB`) | `9.00 s` (`73.9 MiB`) | `9.70 s` (`73.8 MiB`) | `13,339.2 ms` (4 calls) | `507.4 MiB` (`519,588 KB`) |
-| `torvalds/linux` (`custom`) | `32.76 s` (`103.0 MiB`) | `10.79 s` (`74.4 MiB`) | `10.09 s` (`74.6 MiB`) | `15,551.9 ms` (6 calls) | `508.2 MiB` (`520,352 KB`) |
+| Repository & Build | Sample Symbol (`in_deg`) | `query callers` | `query callees` | `query impact` | MCP Session | MCP Peak RSS |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| `kubernetes` (`weave-core`) | `remoteImageService::PullImage` (`25`) | `0.16 s` (`7.62 MiB`) | `4.37 s` (`30.25 MiB`) | `4.99 s` (`30.38 MiB`) | `5,820.0 ms` (5 reqs) | `116.07 MiB` (`118,856 KB`) |
+| `kubernetes` (`weave-custom`) | `remoteImageService::PullImage` (`25`) | `0.05 s` (`8.75 MiB`) | `3.25 s` (`32.12 MiB`) | `3.79 s` (`32.12 MiB`) | `6,080.0 ms` (7 reqs) | `117.71 MiB` (`120,536 KB`) |
+| `kubernetes` (`shipped-custom`) | `remoteImageService::PullImage` (`25`) | `0.05 s` (`9.12 MiB`) | `15.30 s` (`95.50 MiB`) | `13.32 s` (`95.25 MiB`) | `26,150.0 ms` (7 reqs) | `518.18 MiB` (`530,616 KB`) |
+| `torvalds/linux` (`weave-core`) | `smack_privileged` (`25`) | `0.04 s` (`5.70 MiB`) | `11.77 s` (`76.00 MiB`) | `12.17 s` (`76.12 MiB`) | `25,250.0 ms` (5 reqs) | `532.49 MiB` (`545,272 KB`) |
+| `torvalds/linux` (`weave-custom`) | `smack_privileged` (`25`) | `0.03 s` (`6.73 MiB`) | `10.58 s` (`76.88 MiB`) | `11.49 s` (`77.00 MiB`) | `23,750.0 ms` (7 reqs) | `533.48 MiB` (`546,280 KB`) |
+| `torvalds/linux` (`shipped-custom`) | `smack_privileged` (`25`) | `0.05 s` (`7.00 MiB`) | `14.01 s` (`86.50 MiB`) | `13.56 s` (`86.38 MiB`) | `32,900.0 ms` (7 reqs) | `808.31 MiB` (`827,712 KB`) |
 
 ---
 
-## 4. AST Parser Throughput (`parser_throughput` Criterion)
+## 4. AST Parser Throughput (`parser_throughput` Criterion — All 28 Languages on `5154e33`)
 
-Measured on the remote Linux VM (`--warm-up-time 1 --measurement-time 2`) on `~200 KB` (`200,000`–`200,288` bytes) fixtures:
+Measured on `vmi3759337` (`'/fixture/200000$' --sample-size 10 --warm-up-time 1 --measurement-time 1`) across all **28** Tree-sitter grammars currently wired into `crates/weave-graph-parse/benches/parser_throughput.rs` on `~200 KB` (`200,000`–`200,525` B) tiled fixtures:
 
 | Language | Fixture Bytes | Median Latency (`ms`) | Throughput (`MiB/s`) | Throughput (`MB/s`) |
 | :--- | ---: | ---: | ---: | ---: |
-| `java` | `200,164` | `103.41` | `1.85` | `1.94` |
-| `rust` | `200,046` | `110.24` | `1.73` | `1.81` |
-| `zig` | `200,158` | `125.06` | `1.53` | `1.60` |
-| `csharp` | `200,160` | `125.49` | `1.52` | `1.60` |
-| `cpp` | `200,030` | `132.17` | `1.44` | `1.51` |
-| `python` | `200,032` | `135.59` | `1.41` | `1.48` |
-| `javascript` | `200,284` | `139.80` | `1.37` | `1.43` |
-| `typescript` | `200,288` | `139.82` | `1.37` | `1.43` |
-| `powershell` | `200,124` | `143.67` | `1.33` | `1.39` |
-| `c` | `200,000` | `154.96` | `1.23` | `1.29` |
-| `go` | `200,070` | `156.26` | `1.22` | `1.28` |
-| `php` | `200,200` | `162.50` | `1.17` | `1.23` |
-| `swift` | `200,090` | `168.40` | `1.13` | `1.19` |
-| `scala` | `200,232` | `177.34` | `1.08` | `1.13` |
-| `bash` | `200,032` | `191.06` | `1.00` | `1.05` |
-| `ruby` | `200,152` | `192.02` | `0.99` | `1.04` |
-| `kotlin` | `200,032` | `1,162.75` | `0.16` | `0.17` |
+| `css` | `200,105` | `101.85` | `1.87` | `1.96` |
+| `json` | `200,165` | `105.38` | `1.81` | `1.90` |
+| `rust` | `200,525` | `106.56` | `1.79` | `1.88` |
+| `java` | `200,164` | `123.25` | `1.55` | `1.62` |
+| `lua` | `200,067` | `137.66` | `1.39` | `1.45` |
+| `csharp` | `200,160` | `139.38` | `1.37` | `1.44` |
+| `zig` | `200,158` | `142.81` | `1.34` | `1.40` |
+| `html` | `200,032` | `147.29` | `1.30` | `1.36` |
+| `cpp` | `200,030` | `147.91` | `1.29` | `1.35` |
+| `javascript` | `200,284` | `149.82` | `1.27` | `1.34` |
+| `elixir` | `200,070` | `150.86` | `1.26` | `1.33` |
+| `powershell` | `200,124` | `152.16` | `1.25` | `1.32` |
+| `typescript` | `200,288` | `159.47` | `1.20` | `1.26` |
+| `c` | `200,000` | `168.32` | `1.13` | `1.19` |
+| `sql` | `200,136` | `173.23` | `1.10` | `1.16` |
+| `python` | `200,032` | `184.85` | `1.03` | `1.08` |
+| `yaml` | `200,022` | `186.80` | `1.02` | `1.07` |
+| `swift` | `200,090` | `187.19` | `1.02` | `1.07` |
+| `php` | `200,200` | `187.38` | `1.02` | `1.07` |
+| `bash` | `200,032` | `189.44` | `1.01` | `1.06` |
+| `dart` | `200,028` | `190.63` | `1.00` | `1.05` |
+| `toml` | `200,025` | `193.10` | `0.99` | `1.04` |
+| `scala` | `200,232` | `196.21` | `0.97` | `1.02` |
+| `ruby` | `200,152` | `197.83` | `0.96` | `1.01` |
+| `r` | `200,168` | `221.22` | `0.86` | `0.90` |
+| `go` | `200,070` | `264.32` | `0.72` | `0.76` |
+| `properties` | `200,014` | `373.87` | `0.51` | `0.53` |
+| `kotlin` | `200,032` | `1,209.80` | `0.16` | `0.17` |
 
-*(Note: `kotlin` is an outlier at `0.16 MiB/s` due to its external scanner / GLR state transitions in the upstream `tree-sitter-kotlin` grammar.)*
+*(Note: `kotlin` remains a `0.16 MiB/s` outlier on verbatim-tiled fixtures due to external-scanner / GLR state transitions in upstream `tree-sitter-kotlin-ng`.)*
 
 ---
 
-## 5. MCP Search Speed & Accuracy + `weave callers` Accuracy
+## 5. MCP Search, `weave_imports` & `weave callers` Accuracy (`5154e33`)
 
-Evaluated on a pinned multi-language ground-truth corpus (Rust: `auth.rs`, `billing.rs`, `pipeline.rs`, `api.rs`; TypeScript: `routes.ts`, `billing.ts`; Python: `worker.py`, `storage.py`) covering same-file calls (`validate_order`, `applyDiscount`, `normalize_record`), unique cross-file calls (`verify_token`, `charge_card`, `chargeCard`, `persist_event`), and ambiguous overloaded calls (`validate`).
+Evaluated on the pinned 8-file multi-language ground-truth corpus (Rust: `src/auth.rs`, `src/billing.rs`, `src/pipeline.rs`, `src/api.rs`; TypeScript: `web/routes.ts`, `web/billing.ts`; Python: `py/worker.py`, `py/storage.py`) covering same-file calls (`validate_order`, `applyDiscount`, `normalize_record`), unique cross-file calls (`verify_token`, `charge_card`, `chargeCard`, `persist_event`), file-level `IMPORTS` edges (`src/api.rs` → `verify_token`, `validate`, `charge_card`), and ambiguous overloaded calls (`validate`).
 
 ### 5.1 `weave query "callers(...)"` Accuracy & Latency
 
-| Tier | Matched / Expected (7 queries) | Recall | Avg CLI Latency (`ms/query`) |
+| Build | Matched / Expected (7 queries) | Recall | Avg CLI Latency (`ms/query`) |
 | :--- | ---: | ---: | ---: |
-| `weave-core` (core build) | `8 / 8` (`0` FN) | `100.0%` | `7.46 ms` |
-| `weave-team` (Standard) | `8 / 8` (`0` FN) | `100.0%` | `8.78 ms` |
-| `weave-custom` (Custom) | `8 / 8` (`0` FN) | `100.0%` | `9.06 ms` |
+| `weave-core` (8-lang core) | `8 / 8` (`0` FN) | **`100.0%`** | `13.62 ms` |
+| `weave-team` (8-lang Standard) | `8 / 8` (`0` FN) | **`100.0%`** | `41.58 ms` *(cold cache)* |
+| `weave-custom` (8-lang Custom) | `8 / 8` (`0` FN) | **`100.0%`** | `11.96 ms` |
+| `weave-custom-hygiene` (8-lang Custom + Hygiene) | `8 / 8` (`0` FN) | **`100.0%`** | `14.89 ms` |
+| `weave-shipped-team` (29-lang Standard) | `8 / 8` (`0` FN) | **`100.0%`** | `27.95 ms` |
+| `weave-shipped-custom` (29-lang Custom) | `8 / 8` (`0` FN) | **`100.0%`** | `14.02 ms` |
 
-### 5.2 MCP Tool Latency & Behavior Across Tiers
+### 5.2 MCP Tool Latency & Behavior Across All 6 Builds
 
-| Tier | Session Workload | Total Time | Avg Time / Call | Observed Behavior |
+| Build | Session Workload | Total Time | Avg Time / Call | Observed Behavior |
 | :--- | :--- | ---: | ---: | :--- |
-| `weave-core` | 5 calls (`init`, `trace_calls`, `trace_calls(precise:true)`, `find_all`, `repo_map`) | `8.21 ms` | `1.64 ms` | `weave_trace_calls` exact (`2/2` callers on `verify_token`); `weave_find_all` returns `Unknown tool` (gated behind `fts`) |
-| `weave-team` | 7 calls (`+ search_semantic` x2) | `19.81 ms` | `2.83 ms` | `weave_find_all` returns `3/3` matches; `weave_search_semantic` returns `charge_card` #1 for `"credit card charge"` |
-| `weave-custom` | 7 calls (`+ search_semantic` x2) | `17.97 ms` | `2.57 ms` | Identical accuracy to `team`, `2.57 ms/call` |
-| `weave-custom-hygiene` | 4 calls (`init`, `trace_calls(validate, precise:false/true)`, `weave_hygiene`) | `10.13 ms` | `2.53 ms` | `validate` caller `handle_req (src/api.rs:2)` tagged `[heuristic]` |
-| `weave-custom-hygiene` | 2 calls (`init`, `weave_hygiene(path: "src/pipeline.rs")`) | `6.86 ms` | `3.43 ms` | `score=1.00 rl_hygiene=1.00 archetype=minimal squiggles=0` |
+| `weave-core` | 5 calls (`init`, `trace_calls` x2, `weave_imports`, `repo_map`) | `54.47 ms` | `10.89 ms` | `weave_trace_calls` exact (`2/2` on `verify_token`); `weave_imports("src/api.rs")` resolves `verify_token` & `charge_card` |
+| `weave-team` | 7 calls (`+ find_all`, `search_semantic` w/ `allow_mock=true`) | `14.52 ms` | **`2.07 ms`** | `weave_imports` + `weave_find_all` + `weave_search_semantic` all succeed |
+| `weave-custom` | 7 calls (`+ find_all`, `search_semantic` w/ `allow_mock=true`) | `11.16 ms` | **`1.59 ms`** | Identical accuracy to `weave-team` at `1.59 ms/call` |
+| `weave-custom-hygiene` | 8 calls (`+ weave_hygiene("src/pipeline.rs")`) | `32.84 ms` | **`4.10 ms`** | `weave_hygiene` returns `score=1.00 rl_hygiene=1.00 archetype=minimal squiggles=0` |
+| `weave-shipped-team` | 7 calls (`init`, `trace_calls` x2, `weave_imports`, `repo_map`, `find_all`, `search_semantic`) | `37.57 ms` | **`5.37 ms`** | Full 29-grammar `weave` binary; `weave_imports` & search match 8-language build |
+| `weave-shipped-custom` | 7 calls (`init`, `trace_calls` x2, `weave_imports`, `repo_map`, `find_all`, `search_semantic`) | `32.95 ms` | **`4.71 ms`** | Full 29-grammar `weave-custom` binary; `4.71 ms/call` |
 
 ---
 
-## 6. SQLite Storage Breakdown (`dbstat` on `b971593`)
+## 6. SQLite Index-Size Breakdown (`dbstat` on `5154e33` vs. `b971593` & Pre-Optimization)
 
-### 6.1 `torvalds/linux` (`custom`: `1.31 GiB` vs. Pre-Optimization `2.98 GiB`)
+### 6.1 `torvalds/linux` Storage Breakdown Across Builds (`998.02 MiB` Core / `1.310 GiB` Custom / `1.673 GiB` Shipped)
 
-| SQLite Object | Pre-Optimization (`MiB`) | Post-Optimization (`MiB`) | Delta |
-| :--- | ---: | ---: | :--- |
-| `symbol_fts_content` | `890.09 MiB` | **`0.00 MiB`** | **`-890.09 MiB`** (`content=''`, `contentless_delete=1` contentless-delete FTS5) |
-| `vec_chunks_vector_chunks01` + `00` + `rowids` | `585.78 MiB` | **`0.00 MiB`** | **`-585.78 MiB`** (gated behind `vector.allow_mock`) |
-| `symbol_fts_data` | `357.50 MiB` | `307.02 MiB` | `-50.48 MiB` |
-| `edges` | `329.50 MiB` | `222.75 MiB` | `-106.75 MiB` (capped `AMBIGUOUS_HEURISTIC`) |
-| `idx_edges_natural_key` | `205.41 MiB` | `140.68 MiB` | `-64.73 MiB` |
-| `nodes` | `180.38 MiB` | `180.38 MiB` | `0.00 MiB` |
-| `idx_nodes_natural_key` | `111.80 MiB` | `111.80 MiB` | `0.00 MiB` |
-| `idx_edges_target` + `idx_edges_source` | `148.25 MiB` | `102.15 MiB` | `-46.10 MiB` |
-| `idx_nodes_repo_path` + `idx_nodes_symbol` | `96.92 MiB` | `96.92 MiB` | `0.00 MiB` |
-| `unresolved_refs` + indexes | `94.80 MiB` | `97.65 MiB` (`+21.14 MiB` `name` idx) | `+2.85 MiB` |
+| SQLite Object | Pre-Opt `custom` (`MiB`) | `b971593` `custom` (`MiB`) | `5154e33` `core` (`MiB`) | `5154e33` `custom` (`MiB`) | `5154e33` `shipped-custom` (`MiB`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `symbol_fts_content` | `890.09` | `0.00` | — | **`0.00`** | **`0.00`** |
+| `vec_chunks_*` | `585.78` | `0.00` | — | **`0.00`** | **`0.00`** |
+| `symbol_fts_data` + `docsize` + `idx` | `357.50` *(data)* | `307.02` *(data)* | — | **`301.38 + 27.17 + 0.30`** | **`327.37 + 41.57 + 0.40`** |
+| `edges` | `329.50` | `222.75` | `229.44` | `229.49` | `230.56` |
+| `nodes` | `180.38` | `180.38` | `185.38` | `185.38` | `288.14` |
+| `idx_edges_natural_key` | `205.41` | `140.68` | `144.75` | `144.80` | `145.41` |
+| `idx_nodes_natural_key` | `111.80` | `111.80` | `116.60` | `116.60` | `193.46` |
+| `idx_edges_target` + `idx_edges_source` | `148.25` | `102.15` | `52.30 + 52.24` | `52.94 + 52.25` | `53.21 + 52.48` |
+| `idx_nodes_repo_path` + `idx_nodes_symbol` | `96.92` | `96.92` | `66.16 + 35.25` | `66.19 + 35.26` | `121.61 + 48.73` |
+| `unresolved_refs` + `path`/`name` indexes | `94.80` | `97.65` | `49.09 + 46.05 + 20.74` | `49.09 + 46.05 + 20.74` | `49.57 + 46.79 + 20.88` |
+| **Total `.weave/graph.db` (Uncompacted)** | **`2.98 GiB`** | **`1.31 GiB`** (`1,409.3 MB`) | **`998.02 MiB`** (`0.975 GiB`) | **`1,341.82 MiB`** (`1.310 GiB`) | **`1,712.73 MiB`** (`1.673 GiB`) |
+| **Compacted (`VACUUM`)** | — | — | **`947.79 MiB`** (`0.926 GiB`) | **`1,273.05 MiB`** (`1.243 GiB`) | **`1,551.68 MiB`** (`1.515 GiB`) |
 
-### 6.2 `kubernetes/kubernetes` (`core`: `303.5 MiB` / `custom`: `399.2 MiB`)
+### 6.2 `kubernetes/kubernetes` Storage Breakdown Across Builds (`308.17 MiB` Core / `395.95 MiB` Custom / `1,260.12 MiB` Shipped)
 
-| SQLite Object | `k8s` (`core`, `MiB`) | `k8s` (`custom`, `MiB`) |
-| :--- | ---: | ---: |
-| `edges` | `90.51 MiB` | `93.07 MiB` |
-| `symbol_fts_data` + `docsize` | — | `59.79 + 3.86 MiB` |
-| `idx_edges_natural_key` | `56.66 MiB` | `59.30 MiB` |
-| `nodes` | `49.66 MiB` | `49.70 MiB` |
-| `idx_nodes_natural_key` | `26.36 MiB` | `26.39 MiB` |
-| `idx_edges_target` + `idx_edges_source` | `20.02 + 19.87 MiB` | `23.05 + 20.80 MiB` |
-| `idx_nodes_repo_path` + `idx_nodes_symbol` | `14.89 + 6.95 MiB` | `15.55 + 7.04 MiB` |
-| `unresolved_refs` + indexes | `7.77 + 9.06 + 1.73 MiB` | `7.77 + 9.06 MiB` |
+| SQLite Object | `b971593` `core` (`MiB`) | `5154e33` `core` (`MiB`) | `b971593` `custom` (`MiB`) | `5154e33` `custom` (`MiB`) | `5154e33` `shipped-custom` (`MiB`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `edges` | `90.51` | `90.90` | `93.07` | `93.53` | **`261.17`** |
+| `idx_edges_natural_key` | `56.66` | `56.93` | `59.30` | `59.63` | **`226.18`** |
+| `nodes` | `49.66` | `49.66` | `49.70` | `49.70` | **`201.96`** |
+| `symbol_fts_data` + `docsize` + `idx` | — | — | `59.79 + 3.86` | **`54.52 + 4.28 + 0.12`** | **`82.63 + 22.64 + 0.16`** |
+| `idx_nodes_natural_key` | `26.36` | `28.36` | `26.39` | `28.38` | **`143.48`** |
+| `idx_edges_target` + `idx_edges_source` | `20.02 + 19.87` | `20.12 + 19.98` | `23.05 + 20.80` | `23.17 + 20.92` | **`79.71 + 79.85`** |
+| `idx_nodes_repo_path` + `idx_nodes_symbol` | `14.89 + 6.95` | `16.28 + 7.25` | `15.55 + 7.04` | `16.97 + 7.35` | **`102.85 + 25.31`** |
+| `unresolved_refs` + `path`/`name` indexes | `7.77 + 9.06 + 1.73` | `7.81 + 9.08 + 1.77` | `7.77 + 9.06` *(+name)* | `7.81 + 9.08 + 1.77` | `8.03 + 9.34 + 1.81` |
+| **Total `.weave/graph.db` (Uncompacted)** | **`303.50 MiB`** | **`308.17 MiB`** | **`399.20 MiB`** | **`395.95 MiB`** | **`1,260.12 MiB`** (`1.231 GiB`) |
+| **Compacted (`VACUUM`)** | — | **`293.31 MiB`** | — | **`358.44 MiB`** | **`1,180.63 MiB`** (`1.153 GiB`) |
 
 ---
 
-## 7. Remaining Observation (Future Work)
+## 7. Key Index-Size & Performance Observations (`5154e33`)
 
-- **FTS5 Peak RSS in `custom` (`torvalds/linux`)**: Even with `edges.spill`, `content='nodes'`, and `vec_chunks` gated, `weave-custom` still spends **`224.5 s`** (`optional_ms`, `42.8%` of wall-clock) and **`1,261.4 MiB`** peak RSS populating `symbol_fts` across `1,363,307` symbol bodies/docstrings. Streaming `symbol_fts` in smaller transaction batches (with explicit FTS5 `automerge` / `crisismerge` tuning) is the clearest remaining lever to bring `1.3M+`-symbol `custom` RSS closer to `core`'s `307.8 MiB`.
+1. **`GRAPH-06` (`<module>` anchors + `IMPORTS` edges) Added Negligible Index Overhead**: Adding one `<module>` node per file and resolving real file-level `IMPORTS` edges (`358` in `kubernetes`, `8,364` in `torvalds/linux`, `1,419` in `weave-graph`) changed `weave-core` DB size by only `+1.5%` on `kubernetes` (`303.50` → `308.17 MiB`) and `+2.6%` on `torvalds/linux` (`972.7` → `998.02 MiB`), while 8-language `weave-custom` DBs actually **shrank** slightly (`399.20` → `395.95 MiB` on `kubernetes`; `1,409.3` → `1,407.0 MB` on `linux`) due to tighter FTS5 segment packing.
+2. **Why Shipped (`lang-extended`) Index Size Jumps `3.18×` on `kubernetes` (`395.95 MiB` → `1,260.12 MiB`)**: Unlike `torvalds/linux` (`+27.6%` DB growth under `lang-extended`), `kubernetes` contains `8,220` large YAML/JSON/OpenAPI manifest and schema files. With `lang-yaml` and `lang-json` enabled by default in `lang-extended`, `weave` extracts `+1,038,017` structured config/data nodes (`230,465` → `1,268,482`) and links **`4,603,377` `EXPLAINS_RATIONALE` edges** from markdown documentation to matching short key names (`edges` + `idx_edges_*` grow from `197.25 MiB` to `646.91 MiB`, and `optional_ms` takes `455.9 s` / `73.7%` of total index time). Skipping `EXPLAINS_RATIONALE` linking onto `yaml`/`json`/`toml`/`properties` data-key nodes—or compiling without `lang-json,lang-yaml` via `P19.9`'s per-language flags—is the single largest remaining lever for shrinking shipped `kubernetes`-style monorepo indexes.
+3. **Post-Rebuild `VACUUM` Compaction (`WEAVE_COMPACT_REBUILD=1`)**: Running `VACUUM` reclaims `4.8%–16.4%` across every tested database (`395.95` → `358.44 MiB` on `k8s custom`, `1,260.12` → `1,180.63 MiB` on `k8s shipped`, `1,712.73` → `1,551.68 MiB` on `linux shipped`) in `4.1–22.6 s` (`1.4%–6.5%` of index wall time), repacking partially filled B-tree pages beyond the raw `freelist_count` percentage alone (see §12.10).
+4. **FTS5 `optional_ms` Memory Ceiling**: Core graph extraction (`weave-core`) indexes `1.43M` Linux kernel nodes in **`335.05 MiB`** peak RSS, whereas `optional_ms` (FTS5 body/docstring indexing) drives peak RSS to `1,027.71 MiB` on shipped `kubernetes` and `1,382.27–1,889.47 MiB` on `torvalds/linux` (profiled in §12.17).
 
 ---
 

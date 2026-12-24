@@ -294,7 +294,8 @@ Vector metadata records the provider model and dimension fingerprint. Reusing
 an index with an incompatible provider is rejected; rebuild the vector index
 after changing either value.
 
-- `[vector] allow_mock` _(boolean, default: `false`)_: Gates population of `vec_chunks` when the built-in `MockEmbeddingProvider` (`mock-fnv-v1`) is active. Keeping this `false` avoids writing placeholder FNV hashes during `weave index` on `--features team` / `--features custom` builds while keeping lexical FTS5 search active.
+- `[vector] allow_mock` _(boolean, default: `false`)_: Gates population of `vec_chunks` when the built-in `MockEmbeddingProvider` (`mock-fnv-v1`) is active. Keeping this `false` avoids writing placeholder FNV hashes during `weave index` on `--features team` / `--features custom` builds while keeping lexical FTS5 search active. Ignored when `provider` is set.
+- `[vector] provider` _(string, default: unset)_: Selects a real `EmbeddingProvider` instead of the mock. The only recognized value today is `"bge"` (opt-in feature `vector-bge`, not in the prebuilt `weave`/`weave-custom` archives — build from source with `--features team,vector-bge` or `--features custom,vector-bge`), which loads `BAAI/bge-small-en-v1.5` from `$XDG_CACHE_HOME/weave/bge/bge-small-en-v1.5/` after `weave vector pull-bge-model --sha256-config <digest> --sha256-tokenizer <digest> --sha256-model <digest>` (`weave vector status` reports whether the files are present). Unset falls back to `allow_mock`'s mock-or-skip behavior.
 
 ---
 
@@ -317,9 +318,10 @@ distribution is currently supported; do not configure
 opens `SqliteStorage`:
 
 - There is no `[storage.turso]` config table, no `sync_url`/`auth_token`/replication config, and no CLI flag to select a backend.
-- A future CLI selector requires a deliberate build/distribution design and its
-  own compatibility, performance, and recovery tests; it is not a runtime
-  configuration claim today.
+- A future CLI selector is deferred until Turso ships a full-feature release
+  and gains adoption; it will also require a deliberate build/distribution
+  design and its own compatibility, performance, and recovery tests. It is not
+  a runtime configuration claim today.
 
 ### What's Real Today
 

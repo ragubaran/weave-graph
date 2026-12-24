@@ -317,6 +317,19 @@ pub(crate) fn read_vector_allow_mock(config_path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Selects a real `EmbeddingProvider` instead of the `allow_mock` escape
+/// hatch above. `weave config set vector.provider bge` (feature
+/// `vector-bge`) is the only recognized non-default value today; unset
+/// falls back to `allow_mock`'s mock-or-skip behavior.
+#[cfg(feature = "vector")]
+pub(crate) fn read_vector_provider(config_path: &Path) -> Option<String> {
+    let content = fs::read_to_string(config_path).ok()?;
+    let table: toml::Table = content.parse().ok()?;
+    get_dotted(&table, "vector.provider")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+}
+
 fn get_dotted<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
     let mut parts = key.splitn(2, '.');
     let head = parts.next()?;

@@ -99,24 +99,32 @@ pub(crate) fn model_spec(name: &str) -> Option<&'static ModelSpec> {
     MODEL_REGISTRY.iter().find(|m| m.name == name)
 }
 
-/// Model cache path: checks `$XDG_CACHE_HOME` then `$HOME/.cache`,
-/// avoiding CWD-relative path ambiguity.
-pub(crate) fn models_dir() -> PathBuf {
+/// Model cache path: checks `$XDG_CACHE_HOME` then `$HOME/.cache`. Never
+/// falls back to the world-writable shared temp directory: with no
+/// per-user cache root resolvable, a pull is refused outright rather than
+/// writing into `/tmp`, where another local user could plant a symlink at
+/// the predictable path first.
+pub(crate) fn models_dir() -> Result<PathBuf, String> {
     let base = std::env::var("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("weave").join("models")
+        .map_err(|_| {
+            "cannot resolve a per-user cache directory: set XDG_CACHE_HOME or HOME".to_string()
+        })?;
+    Ok(base.join("weave").join("models"))
 }
 
-pub(crate) fn model_path(name: &str) -> PathBuf {
-    models_dir().join(format!("{name}.gguf"))
+pub(crate) fn model_path(name: &str) -> Result<PathBuf, String> {
+    Ok(models_dir()?.join(format!("{name}.gguf")))
 }
 
 /// Models are loaded lazily from disk; weights are never bundled or
-/// automatically fetched at startup.
+/// automatically fetched at startup. An unresolvable cache dir degrades
+/// to "not available", same as a missing file.
 pub(crate) fn model_available(name: &str) -> bool {
-    let path = model_path(name);
+    let Ok(path) = model_path(name) else {
+        return false;
+    };
     path.is_file()
         && std::fs::metadata(&path)
             .map(|m| m.len() > 0)
@@ -132,10 +140,12 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// Downloads via `curl` (the one subprocess use for network I/O — no
-/// HTTP client is linked into any crate) to `<dest>.part`, verifies the
-/// publisher checksum, then atomically renames into place. Refuses to
+/// HTTP client is linked into any crate) into an unpredictable, securely
+/// created temp file in `dest`'s own directory (same filesystem, atomic
+/// rename), verifies the publisher checksum, then persists it. Refuses to
 /// download at all without an expected checksum: unverified weights would
-/// let a model swap silently, which this guards against.
+/// let a model swap silently, which this guards against. Never writes
+/// through a predictable path another process could symlink ahead of us.
 pub(crate) fn pull_model(
     spec: &ModelSpec,
     expected_sha256: &str,
@@ -146,32 +156,36 @@ pub(crate) fn pull_model(
             "--sha256 must be a 64-char hex digest, got {expected_sha256}"
         ));
     }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("failed to create models dir: {e}"))?;
-    }
-    let partial = dest.with_extension("gguf.part");
+    let dir = dest
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", dest.display()))?;
+    crate::fs_safety::ensure_private_dir(dir)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".weave-slm-")
+        .tempfile_in(dir)
+        .map_err(|e| format!("creating a temp file in {}: {e}", dir.display()))?;
     let output = Command::new("curl")
         .args(["-fL", "--retry", "3", "-o"])
-        .arg(&partial)
+        .arg(temp.path())
         .arg(spec.url)
         .output()
         .map_err(|e| format!("curl spawn failed (is curl installed?): {e}"))?;
     if !output.status.success() {
-        let _ = std::fs::remove_file(&partial);
         return Err(format!(
             "download failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let actual = sha256_file(&partial)?;
+    let actual = sha256_file(temp.path())?;
     if actual != expected_sha256.to_lowercase() {
-        let _ = std::fs::remove_file(&partial);
         return Err(format!(
             "checksum mismatch: expected {expected_sha256}, downloaded {actual} — file removed"
         ));
     }
-    std::fs::rename(&partial, dest).map_err(|e| format!("install failed: {e}"))
+    temp.persist(dest)
+        .map_err(|e| format!("installing to {}: {e}", dest.display()))?;
+    Ok(())
 }
 
 /// Deterministic fallback router: keyword mapping
@@ -356,12 +370,14 @@ pub(crate) struct LlamaCliRouter {
 
 impl LlamaCliRouter {
     /// Binary resolution: `WEAVE_LLM_BIN` override, else `llama-cli` on
-    /// PATH. Resolved at route time, never at startup.
+    /// PATH. Resolved at route time, never at startup. An unresolvable
+    /// cache dir yields an empty path, which `route`'s `is_file()` check
+    /// naturally rejects as unavailable.
     pub(crate) fn new(model_name: &str) -> Self {
         let llama_bin = std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-cli".to_string());
         Self {
             llama_bin,
-            model_path: model_path(model_name),
+            model_path: model_path(model_name).unwrap_or_default(),
         }
     }
 }

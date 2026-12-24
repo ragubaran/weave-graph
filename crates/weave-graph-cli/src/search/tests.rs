@@ -190,7 +190,8 @@ mod semantic {
         let repo = repo_with_two_topics();
         let storage = SqliteStorage::open(&repo.path().join(".weave").join("graph.db")).unwrap();
 
-        let hits = run_semantic(&storage, "verify auth token expiry", 5, None).unwrap();
+        let hits =
+            run_semantic(repo.path(), &storage, "verify auth token expiry", 5, None).unwrap();
 
         assert!(!hits.is_empty());
         assert_eq!(hits[0].symbol, "check_jwt_expiry");
@@ -203,8 +204,26 @@ mod semantic {
 
         // Every chunk gets some non-zero similarity under the mock
         // embedder, so assert the limit is honored instead of emptiness.
-        let hits = run_semantic(&storage, "auth token expiry", 1, None).unwrap();
+        let hits = run_semantic(repo.path(), &storage, "auth token expiry", 1, None).unwrap();
         assert_eq!(hits.len(), 1);
+    }
+
+    /// Regression: `run_semantic` once hardcoded `MockEmbeddingProvider`
+    /// regardless of config, so it silently answered on an unconfigured
+    /// repo instead of reporting that vector search isn't set up —
+    /// the same silent-mock behavior that would also have queried a
+    /// real `provider = "bge"` index with the wrong embedder entirely.
+    #[test]
+    fn semantic_search_errors_clearly_when_vector_is_not_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let weave_dir = dir.path().join(".weave");
+        std::fs::create_dir_all(&weave_dir).unwrap();
+        let active_db = weave_dir.join("graph.db");
+        crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[]).unwrap();
+        let storage = SqliteStorage::open(&active_db).unwrap();
+
+        let err = run_semantic(dir.path(), &storage, "anything", 5, None).unwrap_err();
+        assert!(err.to_string().contains("allow_mock"), "{err}");
     }
 
     #[test]
@@ -222,6 +241,11 @@ mod semantic {
         let weave_dir = dir.path().join(".weave");
         std::fs::create_dir_all(&weave_dir).unwrap();
         let active_db = weave_dir.join("graph.db");
+        std::fs::write(
+            weave_dir.join("config.toml"),
+            "[vector]\nallow_mock = true\n",
+        )
+        .unwrap();
         crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[]).unwrap();
 
         cmd_search_semantic(dir.path(), "anything", 5, None).unwrap();
@@ -250,19 +274,31 @@ mod semantic {
         )
         .unwrap();
         crate::index::full_reindex(dir.path(), &weave_dir, &active_db, &[source]).unwrap();
-        std::fs::write(weave_dir.join("config.toml"), "[rbac.users]\nbob = []\n").unwrap();
+        std::fs::write(
+            weave_dir.join("config.toml"),
+            "[vector]\nallow_mock = true\n\n[rbac.users]\nbob = []\n",
+        )
+        .unwrap();
 
         let storage = SqliteStorage::open(&active_db).unwrap();
         let guard = crate::rbac::guard_for(dir.path(), Some("bob"));
         let visible: &dyn Fn(&weave_graph_core::Node) -> bool = &|n| guard.visible(n);
 
         // Unmasked: the private function is the closer match and wins.
-        let unmasked = run_semantic(&storage, "verify auth token expiry", 1, None).unwrap();
+        let unmasked =
+            run_semantic(dir.path(), &storage, "verify auth token expiry", 1, None).unwrap();
         assert_eq!(unmasked[0].symbol, "check_jwt_expiry");
 
         // Masked as `bob` (no roles): the masked top hit must not push
         // the visible runner-up out of a `limit`-capped result set.
-        let masked = run_semantic(&storage, "verify auth token expiry", 1, Some(visible)).unwrap();
+        let masked = run_semantic(
+            dir.path(),
+            &storage,
+            "verify auth token expiry",
+            1,
+            Some(visible),
+        )
+        .unwrap();
         assert_eq!(masked.len(), 1, "a visible match must still surface");
         assert_eq!(masked[0].symbol, "render_page_layout");
     }

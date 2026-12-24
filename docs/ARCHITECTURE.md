@@ -92,6 +92,7 @@ There are two release tiers, each a prebuilt binary (`.github/workflows/release.
 | `provenance` | Custom | **Default** (`custom`) | `--features provenance` | Snapshot and note provenance primitives |
 | `otel` | Custom | **Default** (`custom`) | `--features otel` | OTLP JSON trace import (`weave traces`) and graph overlays |
 | `hygiene` | Standard, Custom | **Optional** | `--features hygiene` | AST + 40-dim SimHash code hygiene scorer (`weave hygiene`, `weave_hygiene`) |
+| `vector-bge` | Standard, Custom | **Optional** | `--features vector-bge` | Offline `BAAI/bge-small-en-v1.5` embeddings for `vector` (`[vector] provider = "bge"`, `weave vector pull-bge-model`/`status`/`doctor`) |
 | `notes` | Standard, Custom | **Optional** | `--features notes` | Pinned notes (`weave_pin_note`, `weave_recall_notes`) |
 | `watch` | Standard, Custom | **Default** (`team`) | `--features watch` | Background file watcher |
 | `viz` | Standard, Custom | **Default** (`team`) | `--features viz` | `weave viz` browser graph viewer |

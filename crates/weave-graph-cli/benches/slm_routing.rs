@@ -9,9 +9,16 @@
 //! file has no `main`, which criterion's macro can't produce from nothing.
 #![cfg(feature = "slm")]
 
-#[path = "../src/slm.rs"]
+#[path = "../src/fs_safety.rs"]
 // Standalone bench compilation sees only a slice of the module's
 // internal API — dead-code analysis is meaningless in this context.
+// Cargo also builds bench targets with `cfg(test)` active, pulling in
+// its own test submodule, whose `use super::*` the bench body never
+// otherwise touches.
+#[expect(dead_code)]
+#[expect(unused_imports)]
+mod fs_safety;
+#[path = "../src/slm.rs"]
 #[expect(dead_code)]
 mod slm;
 

@@ -260,7 +260,9 @@ fn pull_model_installs_on_match_and_removes_partial_on_mismatch() {
     let err = pull_model(&spec, &"0".repeat(64), &bad_dest).unwrap_err();
     assert!(err.contains("checksum mismatch"), "{err}");
     assert!(!bad_dest.exists());
-    assert!(!bad_dest.with_extension("gguf.part").exists());
+    // Temp file is never persisted on mismatch; its own Drop impl removes
+    // it, leaving nothing but the (still-empty) parent directory behind.
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
 
     let dest = tmp.path().join("ok.gguf");
     pull_model(&spec, &good.to_uppercase(), &dest).unwrap();

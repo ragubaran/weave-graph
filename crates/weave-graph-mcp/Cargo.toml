@@ -15,6 +15,7 @@ serde_json = "1.0"
 serde_yaml = { version = "0.9.34", optional = true }
 thiserror = "2.0.20"
 flate2 = { version = "1.1.5", optional = true }
+toml = { version = "1.1.5", optional = true }
 
 [features]
 # M2.10's MCP pair (weave_pin_note / weave_recall_notes). blake3 enters
@@ -25,7 +26,15 @@ notes = ["weave-graph-core/notes", "dep:weave-graph-parse"]
 rbac = ["weave-graph-core/rbac"]
 # CORE-03/SEC-04: weave_search_semantic, landed after SEC-01's pre-truncation
 # masking fix so this tool never ships the Top-K starvation bug on day one.
-vector = ["weave-graph-core/vector", "weave-graph-store-sqlite/vector"]
+# `dep:toml` reads the repo's `.weave/config.toml` [vector] section so this
+# tool honors the configured provider instead of always mocking — parsing is
+# duplicated from `weave-graph-cli::config`, same direction rule as the
+# `policy-lint` YAML duplication just below.
+vector = ["weave-graph-core/vector", "weave-graph-store-sqlite/vector", "dep:toml"]
+# Lets `weave_search_semantic` build the real `BgeEmbeddingProvider` when a
+# repo's config selects it, instead of erroring that the tool was built
+# without it — mirrors `weave-graph-cli`'s `vector-bge` feature exactly.
+vector-bge = ["vector", "weave-graph-store-sqlite/vector-bge"]
 # CORE-03: weave_policy_lint. YAML parsing is duplicated from
 # `weave-graph-cli::policy` (dependency direction is CLI -> MCP, never the
 # reverse), not shared.
