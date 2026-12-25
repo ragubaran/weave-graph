@@ -463,6 +463,8 @@ fn invoke_llama(
             n_tokens,
             "--temp",
             "0",
+            "--repeat-penalty",
+            "1.3",
             "--no-display-prompt",
         ])
         .stdin(std::process::Stdio::null())
