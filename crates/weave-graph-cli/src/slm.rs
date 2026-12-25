@@ -12,6 +12,9 @@ pub(crate) const TOOLS: [&str; 4] = ["callers", "callees", "impact", "path"];
 /// Hard kill for an inference subprocess: ensures CLI never hangs
 /// waiting on a stalled or runaway model process.
 const ROUTE_DEADLINE: Duration = Duration::from_secs(120);
+/// Generation (256 tokens) runs ~4x longer than routing (64 tokens) on
+/// CPU-only hardware; reusing ROUTE_DEADLINE here timed out real runs.
+const GENERATE_DEADLINE: Duration = Duration::from_secs(480);
 
 /// One routed intent: the tool plus parameters. `second` is only set
 /// for `path(a, b)`.
@@ -346,19 +349,22 @@ fn is_stopword(token: &str) -> bool {
     )
 }
 
-/// llama.cpp `llama-cli` implementation of the trait — the spec's
+/// llama.cpp `llama-completion` implementation of the trait — the spec's
 /// allowed subprocess boundary. `--temp 0` keeps generation
-/// deterministic for a fixed model + prompt.
+/// deterministic for a fixed model + prompt. `llama-cli` itself is a
+/// chat TUI on current llama.cpp builds and never exits non-interactively;
+/// `llama-completion -no-cnv` is the one-shot batch binary this needs.
 pub(crate) struct LlamaCliRouter {
     pub(crate) llama_bin: String,
     pub(crate) model_path: PathBuf,
 }
 
 impl LlamaCliRouter {
-    /// Binary resolution: `WEAVE_LLM_BIN` override, else `llama-cli` on
-    /// PATH. Resolved at route time, never at startup.
+    /// Binary resolution: `WEAVE_LLM_BIN` override, else `llama-completion`
+    /// on PATH. Resolved at route time, never at startup.
     pub(crate) fn new(model_name: &str) -> Self {
-        let llama_bin = std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-cli".to_string());
+        let llama_bin =
+            std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-completion".to_string());
         Self {
             llama_bin,
             model_path: model_path(model_name),
@@ -368,7 +374,7 @@ impl LlamaCliRouter {
 
 impl IntentRouter for LlamaCliRouter {
     fn name(&self) -> &'static str {
-        "llama-cli"
+        "llama-completion"
     }
 
     fn route(&self, question: &str, symbols: &[String]) -> Result<RoutedCall, RouterError> {
@@ -383,6 +389,7 @@ impl IntentRouter for LlamaCliRouter {
             &self.model_path,
             &build_prompt(question, symbols),
             "64",
+            ROUTE_DEADLINE,
         )?;
         parse_route(&output)
     }
@@ -414,7 +421,8 @@ pub(crate) fn generate_prose(model_name: &str, prompt: &str) -> Result<String, R
             path.display()
         )));
     }
-    let llama_bin = std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-cli".to_string());
+    let llama_bin =
+        std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-completion".to_string());
     generate_prose_with(&llama_bin, &path, prompt)
 }
 
@@ -427,7 +435,7 @@ fn generate_prose_with(
     model_path: &Path,
     prompt: &str,
 ) -> Result<String, RouterError> {
-    let output = invoke_llama(llama_bin, model_path, prompt, "256")?;
+    let output = invoke_llama(llama_bin, model_path, prompt, "256", GENERATE_DEADLINE)?;
     let trimmed = output.trim();
     if trimmed.is_empty() {
         return Err(RouterError::Malformed(
@@ -442,11 +450,13 @@ fn invoke_llama(
     model_path: &Path,
     prompt: &str,
     n_tokens: &str,
+    deadline: Duration,
 ) -> Result<String, RouterError> {
     let mut child = Command::new(llama_bin)
         .args(["-m"])
         .arg(model_path)
         .args([
+            "-no-cnv",
             "-p",
             prompt,
             "-n",
@@ -455,6 +465,7 @@ fn invoke_llama(
             "0",
             "--no-display-prompt",
         ])
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -469,7 +480,7 @@ fn invoke_llama(
                 return Err(RouterError::Unavailable(format!("exit status {status}")));
             }
             Some(_) => break,
-            None if started.elapsed() > ROUTE_DEADLINE => {
+            None if started.elapsed() > deadline => {
                 let _ = child.kill();
                 return Err(RouterError::Unavailable("inference timed out".to_string()));
             }
