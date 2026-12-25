@@ -319,7 +319,7 @@ weave note list [--path <dir>]
 Terminal natural-language query routing and local SLM management.
 
 ```bash
-weave ask "<natural language question>" [--dry-run] [--json] [--path <dir>]
+weave ask "<natural language question>" [--dry-run] [--json] [--generate] [--as <subject>] [--path <dir>]
 weave slm pull <model> --sha256 <digest>
 weave slm list
 weave slm doctor
@@ -334,6 +334,8 @@ Evaluates Tree-sitter AST code-hygiene metrics and 40-dimensional SimHash duplic
 ```bash
 weave hygiene [--file <path>] [--threshold <0.0..1.0>] [--fail-below <score>] [--format text|json] [--path <dir>]
 ```
+
+`weave ask --generate` (P5.1) explains the executed, RBAC-masked result in 2-4 sentences of plain English via the local model — explicit-invocation-only, never run during indexing, watch, or MCP calls. Restricted to `<=2B`-parameter models for now (`qwen2.5-coder-0.5b`, `qwen2.5-coder-1.5b`); errors clearly on a larger configured model. Responses are cached per `(identity, model, query, result)` under `.weave/ask_cache/`, so the same masked view is never re-generated, and two identities never share a cache entry even for the same question.
 
 ---
 

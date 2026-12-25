@@ -201,9 +201,10 @@
 
 ---
 
-## 5. Phase 5: Explicit On-Demand Local Assistant & Vision Ingestion ⏸️ Held
+## 5. Phase 5: Explicit On-Demand Local Assistant & Vision Ingestion ⏸️ Held (P5.1 in progress)
 
-- [ ] **P5.1 — Generative Local Q&A Worker (`slm` extension)**: Held by product decision. Phase 2 (`M2.4`) already ships deterministic `weave ask` query routing; adding a free-form prose/refactoring local model worker requires explicit model-artifact provisioning and RBAC-keyed response caching off the default developer path.
+- [ ] **P5.1 — Generative Local Q&A Worker (`slm` extension)**: In progress. `weave ask --generate` now explains an already-executed, already-masked result in 2-4 sentences of plain English via the local model, cached per `(identity, model, query, result)`, restricted to `<=2B`-parameter models (`qwen2.5-coder-0.5b`, `qwen2.5-coder-1.5b`) until a prose-quality gate exists for the larger registry entries. `--as` now reaches `weave ask` at all (it previously had none), excluding RBAC-invisible symbols outright from routing/grounding before prompt assembly — verified via a real CLI run (a masked identity's question naming a hidden symbol fails to route, and the symbol never surfaces). Not yet verified against a real downloaded model + `llama-cli` end-to-end (only against a fake-binary harness) — remains open before this item is done.
+- [ ] **P5.1 — real-model verification**: Pull a real `<=2B` GGUF (`weave slm pull`), install `llama-cli`, and confirm `--generate` produces a real, non-degraded prose answer end-to-end — the last gap before P5.1 can be marked done.
 - [ ] **P5.2 — Vision / Architecture Diagram Ingestion**: Held and deferred with no committed timeline; never part of `weave index`.
 
 ---
