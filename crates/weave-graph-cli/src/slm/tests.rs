@@ -327,3 +327,30 @@ fn build_prompt_lists_at_most_200_symbols() {
     assert!(!prompt.contains("sym200"));
     assert!(prompt.ends_with("Question: q?"));
 }
+
+#[test]
+fn generate_prose_rejects_a_model_outside_the_small_allowlist() {
+    let err = generate_prose("qwen2.5-coder-7b", "explain this").unwrap_err();
+    assert!(matches!(err, RouterError::Unavailable(m) if m.contains("restricted")));
+}
+
+#[cfg(unix)]
+#[test]
+fn generate_prose_with_trims_and_rejects_empty_output() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("llama");
+    std::fs::write(&bin, "#!/bin/sh\necho '  a plain-English answer  '\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let model = tmp.path().join("m.gguf");
+    std::fs::write(&model, b"x").unwrap();
+
+    let out = generate_prose_with(&bin.display().to_string(), &model, "p").unwrap();
+    assert_eq!(out, "a plain-English answer");
+
+    let empty_bin = tmp.path().join("empty");
+    std::fs::write(&empty_bin, "#!/bin/sh\ntrue\n").unwrap();
+    std::fs::set_permissions(&empty_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = generate_prose_with(&empty_bin.display().to_string(), &model, "p").unwrap_err();
+    assert!(matches!(err, RouterError::Malformed(m) if m.contains("empty")));
+}

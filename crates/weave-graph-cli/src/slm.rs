@@ -378,20 +378,79 @@ impl IntentRouter for LlamaCliRouter {
                 self.model_path.display()
             )));
         }
-        let output = run_llama(self, &build_prompt(question, symbols))?;
+        let output = invoke_llama(
+            &self.llama_bin,
+            &self.model_path,
+            &build_prompt(question, symbols),
+            "64",
+        )?;
         parse_route(&output)
     }
 }
 
-fn run_llama(router: &LlamaCliRouter, prompt: &str) -> Result<String, RouterError> {
-    let mut child = Command::new(&router.llama_bin)
+/// Models P5.1's generative Q&A worker may run under for now — kept
+/// separate from `MODEL_REGISTRY`'s full routing-model spectrum because
+/// free-form prose generation (unlike tool-call routing) hasn't been
+/// accuracy-gated past 2B parameters yet.
+// ponytail: raise once a held-out prose-quality gate (like `weave vector
+// doctor`'s) exists for the 3b/7b entries.
+pub(crate) const GENERATION_MODEL_ALLOWLIST: [&str; 2] =
+    ["qwen2.5-coder-0.5b", "qwen2.5-coder-1.5b"];
+
+/// P5.1: free-form prose explanation of an already-masked, already-executed
+/// deterministic result — never a fact source itself. Explicit-invocation-only
+/// (`weave ask --generate`); never called from indexing, watch, or MCP.
+pub(crate) fn generate_prose(model_name: &str, prompt: &str) -> Result<String, RouterError> {
+    if !GENERATION_MODEL_ALLOWLIST.contains(&model_name) {
+        return Err(RouterError::Unavailable(format!(
+            "--generate is restricted to {} for now, got {model_name:?}",
+            GENERATION_MODEL_ALLOWLIST.join(" or ")
+        )));
+    }
+    let path = model_path(model_name);
+    if !path.is_file() {
+        return Err(RouterError::Unavailable(format!(
+            "model file not found: {}",
+            path.display()
+        )));
+    }
+    let llama_bin = std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-cli".to_string());
+    generate_prose_with(&llama_bin, &path, prompt)
+}
+
+/// The testable core of [`generate_prose`]: everything past model
+/// resolution, so a test can supply a fake binary/model path directly
+/// instead of mutating process-wide env vars (which would race other
+/// tests in this binary running in parallel).
+fn generate_prose_with(
+    llama_bin: &str,
+    model_path: &Path,
+    prompt: &str,
+) -> Result<String, RouterError> {
+    let output = invoke_llama(llama_bin, model_path, prompt, "256")?;
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return Err(RouterError::Malformed(
+            "empty generation output".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn invoke_llama(
+    llama_bin: &str,
+    model_path: &Path,
+    prompt: &str,
+    n_tokens: &str,
+) -> Result<String, RouterError> {
+    let mut child = Command::new(llama_bin)
         .args(["-m"])
-        .arg(&router.model_path)
+        .arg(model_path)
         .args([
             "-p",
             prompt,
             "-n",
-            "64",
+            n_tokens,
             "--temp",
             "0",
             "--no-display-prompt",
@@ -399,7 +458,7 @@ fn run_llama(router: &LlamaCliRouter, prompt: &str) -> Result<String, RouterErro
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| RouterError::Unavailable(format!("{}: {e}", router.llama_bin)))?;
+        .map_err(|e| RouterError::Unavailable(format!("{llama_bin}: {e}")))?;
     let started = Instant::now();
     loop {
         match child

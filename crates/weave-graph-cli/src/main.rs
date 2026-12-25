@@ -403,6 +403,11 @@ enum Commands {
         /// Emit structured JSON instead of prose
         #[arg(long)]
         json: bool,
+        /// Explain the result in plain English via the local model
+        /// (P5.1; restricted to small models for now: qwen2.5-coder-0.5b,
+        /// qwen2.5-coder-1.5b). Needs an executed query, not --dry-run.
+        #[arg(long)]
+        generate: bool,
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
@@ -951,8 +956,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             question,
             dry_run,
             json,
+            generate,
             path,
-        } => ask::cmd_ask(&path, &question, dry_run, json)?,
+        } => ask::cmd_ask(
+            &path,
+            &question,
+            dry_run,
+            json,
+            generate,
+            as_subject.as_deref(),
+        )?,
         #[cfg(not(feature = "slm"))]
         Commands::Ask { .. } => feature_not_compiled("weave ask", "slm"),
         #[cfg(feature = "slm")]
