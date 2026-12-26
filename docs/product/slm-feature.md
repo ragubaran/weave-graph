@@ -73,13 +73,34 @@ aren't accuracy-gated for free-form prose yet.
 `WEAVE_LLM_BIN`), the one-shot batch binary from `llama.cpp`'s `tools/completion`
 target — **not** `llama-cli`, which on current `llama.cpp` builds is a chat
 TUI that never exits non-interactively and will hang forever waiting at an
-interactive prompt. Build it from a `llama.cpp` checkout:
+interactive prompt. Two install paths:
+
+**Quick (prebuilt binary, Linux x86_64/arm64 or macOS Apple Silicon only)**:
+
+```bash
+./scripts/install_llama_completion.sh
+export WEAVE_LLM_BIN="$HOME/.cache/weave/runtime/llama-completion"
+```
+
+Downloads the current `llama.cpp` release's prebuilt archive, verifies it
+actually contains `llama-completion` before installing, and skips entirely
+if a `llama-completion` is already on `PATH`. **Upstream publishes no
+checksum file for these archives** — this path is verified by TLS only,
+not by content hash. It warns loudly about that before downloading, warns
+(and exits non-zero) on an unsupported OS/arch rather than guessing a URL,
+and errors clearly if a given release's archive turns out not to ship the
+binary rather than installing something else silently.
+
+**Verified (build from source, any platform)**:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --target llama-completion -j"$(nproc)"
 # install the resulting binary (and its .so deps) onto PATH
 ```
+
+Compiling the public source yourself has no checksum gap to begin with —
+prefer this if the quick path's trust tradeoff isn't acceptable.
 
 **Caching**: every generated explanation is cached under
 `.weave/ask_cache/`, keyed by `(identity, model, query, result)`. A masked
