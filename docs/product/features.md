@@ -213,9 +213,13 @@ and the lightweight `weave-registry` standalone server daemon.
 
 ## `slm`
 
-The local-model feature is intentionally not described as a production
-capability yet. Model selection, downloads, grounding, resource limits, and
-quality evaluation remain open; see [`docs/issues.md`](../issues.md).
+Deterministic natural-language query routing for human terminal use, plus
+an optional local-model layer (`weave ask --generate`, P5.1) that explains
+an already-executed, already-masked result in plain English — see the
+[Local SLM & `weave ask` usage guide](slm-feature.md) for setup, the
+`<=2B`-parameter model allowlist, and known prose-quality limits. No
+accuracy or quality gate exists yet for the registry's 3b/7b entries; see
+[`docs/issues.md`](../issues.md).
 
 ## `rbac`
 
