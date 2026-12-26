@@ -8,6 +8,7 @@ User-facing documentation for `weave` (`v1.0.2`; prior release `v1.0.1` remains 
 - **[Configuration Reference](configuration.md)** — `.weave/config.toml` and `.weave/contracts.yml` settings across all tiers.
 - **[Features](features.md)** — the two release tiers (Standard = `team`, Custom = `custom`, both shipping `viz`/`watch`; Custom also ships `framework-routes`) and the optional add-ons that layer onto either from source (`hygiene`, `notes`, `slm`, `http-compression`, `framework-routes` on Standard), plus the separate `python` wheel.
 - **[Self-Hosted & Custom Tier](self-hosted.md)** — enterprise deployment (`weave-custom`), query-layer RBAC, SCIM 2.0 provisioning, architectural policy linting, risk-scored PR review, telemetry overlays, and snapshot sync.
+- **[Local SLM & `weave ask`](slm-feature.md)** — deterministic natural-language query routing, local-model prose explanations (`--generate`), model management, and `weave journal` (feature: `slm`).
 - **[MCP Integration](mcp-integration.md)** — connecting `weave serve --mcp` to Claude Code, Cursor, Codex, or any MCP client.
 - **[CI/CD Pipelines](pipeline.md)** — GitHub Actions workflows, cache hydration, blast-radius gates, and `weave pr-review`.
 - **[Release Notes](release-notes.md)** — `v1.0.2`, `v1.0.1`, and `v1.0.0` release history, benchmarks, and engineering gates.

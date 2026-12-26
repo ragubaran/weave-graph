@@ -106,10 +106,35 @@ pub(crate) fn cmd_ask(
     question: &str,
     dry_run: bool,
     json: bool,
+    generate: bool,
+    as_subject: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if generate && dry_run {
+        return Err("--generate needs an executed query; drop --dry-run".into());
+    }
     let (storage, _db_path) = crate::open_storage_for_read(root)?;
     let nodes = storage.all_nodes().map_err(|e| e.to_string())?;
-    let symbols: Vec<String> = nodes.iter().map(|n| n.symbol.clone()).collect();
+
+    // RBAC before prompt assembly (P5.1's business scope): the router and
+    // the generative model must never see a symbol name the identity has
+    // no visibility into at all. `RbacGuard::mask_node`'s per-field
+    // redaction (what `query::run`'s own masking below uses) is right for
+    // query *output*, but leaves a placeholder entry a prompt would still
+    // see — excluding invisible nodes outright is the only way to keep
+    // them out of candidate routing and generation input entirely.
+    #[cfg(feature = "rbac")]
+    let guard = as_subject.map(|s| crate::rbac::guard_for(root, Some(s)));
+    #[cfg(feature = "rbac")]
+    let routable_nodes: Vec<Node> = match &guard {
+        Some(g) => nodes.iter().filter(|n| g.visible(n)).cloned().collect(),
+        None => nodes.clone(),
+    };
+    #[cfg(not(feature = "rbac"))]
+    let routable_nodes = nodes.clone();
+    #[cfg(not(feature = "rbac"))]
+    let _ = as_subject;
+
+    let symbols: Vec<String> = routable_nodes.iter().map(|n| n.symbol.clone()).collect();
 
     let model = configured_model(root);
     let router = slm::select_router(&model);
@@ -128,23 +153,61 @@ pub(crate) fn cmd_ask(
         ),
     };
     let route_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let grounded = ground_call(&nodes, &routed)?;
-    finish(
-        &storage, &grounded, &routed, route_ms, &model, degraded, dry_run, json,
-    )
+    let grounded = ground_call(&routable_nodes, &routed)?;
+
+    #[cfg(feature = "rbac")]
+    let masker = guard.as_ref().map(|g| |n: &Node| g.mask_node(n));
+    #[cfg(feature = "rbac")]
+    let mask: Option<&dyn Fn(&Node) -> Node> = masker.as_ref().map(|c| c as &dyn Fn(&Node) -> Node);
+    #[cfg(not(feature = "rbac"))]
+    let mask: Option<&dyn Fn(&Node) -> Node> = None;
+
+    finish(Args {
+        root,
+        storage: &storage,
+        grounded: &grounded,
+        routed: &routed,
+        route_ms,
+        model: &model,
+        degraded,
+        dry_run,
+        json,
+        generate,
+        as_subject,
+        mask,
+    })
 }
 
-#[expect(clippy::too_many_arguments)]
-fn finish(
-    storage: &dyn Storage,
-    grounded: &RoutedCall,
-    routed: &RoutedCall,
+struct Args<'a> {
+    root: &'a Path,
+    storage: &'a dyn Storage,
+    grounded: &'a RoutedCall,
+    routed: &'a RoutedCall,
     route_ms: f64,
-    model: &str,
+    model: &'a str,
     degraded: bool,
     dry_run: bool,
     json: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+    generate: bool,
+    as_subject: Option<&'a str>,
+    mask: Option<&'a dyn Fn(&Node) -> Node>,
+}
+
+fn finish(args: Args<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        root,
+        storage,
+        grounded,
+        routed,
+        route_ms,
+        model,
+        degraded,
+        dry_run,
+        json,
+        generate,
+        as_subject,
+        mask,
+    } = args;
     let degraded_note = if degraded {
         " (model unavailable — deterministic fallback)"
     } else {
@@ -167,8 +230,12 @@ fn finish(
             },
         });
         if !dry_run {
-            let result = query::run(storage, &grounded.expression(), None)
+            let result = query::run(storage, &grounded.expression(), mask)
                 .map_err(|e| format!("grounded call failed: {e}"))?;
+            if generate {
+                value["explanation"] =
+                    serde_json::Value::String(explain(root, as_subject, model, grounded, &result)?);
+            }
             value["result"] = serde_json::Value::String(result);
         }
         println!("{}", serde_json::to_string_pretty(&value)?);
@@ -184,10 +251,63 @@ fn finish(
     if dry_run {
         return Ok(());
     }
-    let result = query::run(storage, &grounded.expression(), None)
+    let result = query::run(storage, &grounded.expression(), mask)
         .map_err(|e| format!("grounded call failed: {e}"))?;
     println!("{result}");
+    if generate {
+        println!("\n{}", explain(root, as_subject, model, grounded, &result)?);
+    }
     Ok(())
+}
+
+/// Generates a plain-English explanation of an already-masked, already-
+/// executed result — the result text is the only fact source the model
+/// is given, never the raw graph, so masking upstream is the whole
+/// guarantee. Cached per `(identity, model, query, result)`, so the same
+/// masked view never pays for inference twice and two identities never
+/// share a cache entry even for the same question.
+fn explain(
+    root: &Path,
+    as_subject: Option<&str>,
+    model: &str,
+    grounded: &RoutedCall,
+    result: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let key = cache_key(as_subject, model, &grounded.expression(), result);
+    let cache_path = root
+        .join(".weave")
+        .join("ask_cache")
+        .join(format!("{key}.txt"));
+    if let Ok(cached) = std::fs::read_to_string(&cache_path) {
+        return Ok(cached);
+    }
+    let prompt = format!(
+        "You explain code-graph query results in plain English, in 2-4 sentences. \
+         Do not invent facts beyond what's given below.\n\n\
+         Question's grounded query: {}\n\nResult:\n{result}\n\nExplanation:",
+        grounded.expression()
+    );
+    let prose = slm::generate_prose(model, &prompt).map_err(|e| e.to_string())?;
+    if let Some(dir) = cache_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // Best-effort: a cache write failure must never fail the command
+        // that already has its real, generated answer in hand.
+        let _ = std::fs::write(&cache_path, &prose);
+    }
+    Ok(prose)
+}
+
+fn cache_key(as_subject: Option<&str>, model: &str, expression: &str, result: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(as_subject.unwrap_or(""));
+    hasher.update([0u8]);
+    hasher.update(model);
+    hasher.update([0u8]);
+    hasher.update(expression);
+    hasher.update([0u8]);
+    hasher.update(result);
+    format!("{:x}", hasher.finalize())
 }
 
 #[cfg(test)]

@@ -12,6 +12,9 @@ pub(crate) const TOOLS: [&str; 4] = ["callers", "callees", "impact", "path"];
 /// Hard kill for an inference subprocess: ensures CLI never hangs
 /// waiting on a stalled or runaway model process.
 const ROUTE_DEADLINE: Duration = Duration::from_secs(120);
+/// Generation (256 tokens) runs ~4x longer than routing (64 tokens) on
+/// CPU-only hardware; reusing ROUTE_DEADLINE here timed out real runs.
+const GENERATE_DEADLINE: Duration = Duration::from_secs(480);
 
 /// One routed intent: the tool plus parameters. `second` is only set
 /// for `path(a, b)`.
@@ -346,19 +349,22 @@ fn is_stopword(token: &str) -> bool {
     )
 }
 
-/// llama.cpp `llama-cli` implementation of the trait — the spec's
+/// llama.cpp `llama-completion` implementation of the trait — the spec's
 /// allowed subprocess boundary. `--temp 0` keeps generation
-/// deterministic for a fixed model + prompt.
+/// deterministic for a fixed model + prompt. `llama-cli` itself is a
+/// chat TUI on current llama.cpp builds and never exits non-interactively;
+/// `llama-completion -no-cnv` is the one-shot batch binary this needs.
 pub(crate) struct LlamaCliRouter {
     pub(crate) llama_bin: String,
     pub(crate) model_path: PathBuf,
 }
 
 impl LlamaCliRouter {
-    /// Binary resolution: `WEAVE_LLM_BIN` override, else `llama-cli` on
-    /// PATH. Resolved at route time, never at startup.
+    /// Binary resolution: `WEAVE_LLM_BIN` override, else `llama-completion`
+    /// on PATH. Resolved at route time, never at startup.
     pub(crate) fn new(model_name: &str) -> Self {
-        let llama_bin = std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-cli".to_string());
+        let llama_bin =
+            std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-completion".to_string());
         Self {
             llama_bin,
             model_path: model_path(model_name),
@@ -368,7 +374,7 @@ impl LlamaCliRouter {
 
 impl IntentRouter for LlamaCliRouter {
     fn name(&self) -> &'static str {
-        "llama-cli"
+        "llama-completion"
     }
 
     fn route(&self, question: &str, symbols: &[String]) -> Result<RoutedCall, RouterError> {
@@ -378,28 +384,94 @@ impl IntentRouter for LlamaCliRouter {
                 self.model_path.display()
             )));
         }
-        let output = run_llama(self, &build_prompt(question, symbols))?;
+        let output = invoke_llama(
+            &self.llama_bin,
+            &self.model_path,
+            &build_prompt(question, symbols),
+            "64",
+            ROUTE_DEADLINE,
+        )?;
         parse_route(&output)
     }
 }
 
-fn run_llama(router: &LlamaCliRouter, prompt: &str) -> Result<String, RouterError> {
-    let mut child = Command::new(&router.llama_bin)
+/// Models P5.1's generative Q&A worker may run under for now — kept
+/// separate from `MODEL_REGISTRY`'s full routing-model spectrum because
+/// free-form prose generation (unlike tool-call routing) hasn't been
+/// accuracy-gated past 2B parameters yet.
+// ponytail: raise once a held-out prose-quality gate (like `weave vector
+// doctor`'s) exists for the 3b/7b entries.
+pub(crate) const GENERATION_MODEL_ALLOWLIST: [&str; 2] =
+    ["qwen2.5-coder-0.5b", "qwen2.5-coder-1.5b"];
+
+/// P5.1: free-form prose explanation of an already-masked, already-executed
+/// deterministic result — never a fact source itself. Explicit-invocation-only
+/// (`weave ask --generate`); never called from indexing, watch, or MCP.
+pub(crate) fn generate_prose(model_name: &str, prompt: &str) -> Result<String, RouterError> {
+    if !GENERATION_MODEL_ALLOWLIST.contains(&model_name) {
+        return Err(RouterError::Unavailable(format!(
+            "--generate is restricted to {} for now, got {model_name:?}",
+            GENERATION_MODEL_ALLOWLIST.join(" or ")
+        )));
+    }
+    let path = model_path(model_name);
+    if !path.is_file() {
+        return Err(RouterError::Unavailable(format!(
+            "model file not found: {}",
+            path.display()
+        )));
+    }
+    let llama_bin =
+        std::env::var("WEAVE_LLM_BIN").unwrap_or_else(|_| "llama-completion".to_string());
+    generate_prose_with(&llama_bin, &path, prompt)
+}
+
+/// The testable core of [`generate_prose`]: everything past model
+/// resolution, so a test can supply a fake binary/model path directly
+/// instead of mutating process-wide env vars (which would race other
+/// tests in this binary running in parallel).
+fn generate_prose_with(
+    llama_bin: &str,
+    model_path: &Path,
+    prompt: &str,
+) -> Result<String, RouterError> {
+    let output = invoke_llama(llama_bin, model_path, prompt, "256", GENERATE_DEADLINE)?;
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return Err(RouterError::Malformed(
+            "empty generation output".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn invoke_llama(
+    llama_bin: &str,
+    model_path: &Path,
+    prompt: &str,
+    n_tokens: &str,
+    deadline: Duration,
+) -> Result<String, RouterError> {
+    let mut child = Command::new(llama_bin)
         .args(["-m"])
-        .arg(&router.model_path)
+        .arg(model_path)
         .args([
+            "-no-cnv",
             "-p",
             prompt,
             "-n",
-            "64",
+            n_tokens,
             "--temp",
             "0",
+            "--repeat-penalty",
+            "1.3",
             "--no-display-prompt",
         ])
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| RouterError::Unavailable(format!("{}: {e}", router.llama_bin)))?;
+        .map_err(|e| RouterError::Unavailable(format!("{llama_bin}: {e}")))?;
     let started = Instant::now();
     loop {
         match child
@@ -410,7 +482,7 @@ fn run_llama(router: &LlamaCliRouter, prompt: &str) -> Result<String, RouterErro
                 return Err(RouterError::Unavailable(format!("exit status {status}")));
             }
             Some(_) => break,
-            None if started.elapsed() > ROUTE_DEADLINE => {
+            None if started.elapsed() > deadline => {
                 let _ = child.kill();
                 return Err(RouterError::Unavailable("inference timed out".to_string()));
             }

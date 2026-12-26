@@ -94,7 +94,7 @@
 - [x] `ProvenanceProvider` trait and cryptographic content-digest primitives for graph links and pinned notes.
 
 ### M2.4 — Deterministic Terminal Intent Router (`slm`) ✅ Done
-- [x] `IntentRouter` trait with zero-RAM `FuzzyRouter` deterministic fallback and subprocess-isolated `LlamaCliRouter` (`llama-cli` with `120s` hard kill deadline, `0 MB` idle RSS when uninvoked).
+- [x] `IntentRouter` trait with zero-RAM `FuzzyRouter` deterministic fallback and subprocess-isolated `LlamaCliRouter` (`llama-completion -no-cnv` with a `120s` hard kill deadline for routing, `0 MB` idle RSS when uninvoked).
 - [x] CLI commands: `weave ask "<question>"` (grounds routed symbols against the indexed symbol table before executing `weave query`), `weave slm pull <model> --sha256 <digest>`, `weave slm list`, `weave slm doctor`, `weave slm review-rules`, and deterministic `weave journal [--since <ref>]`.
 
 ### M2.5 — Snapshot Synchronization Client (`hub`) ✅ Done
@@ -201,9 +201,10 @@
 
 ---
 
-## 5. Phase 5: Explicit On-Demand Local Assistant & Vision Ingestion ⏸️ Held
+## 5. Phase 5: Explicit On-Demand Local Assistant & Vision Ingestion ⏸️ Held (P5.1 delivered)
 
-- [ ] **P5.1 — Generative Local Q&A Worker (`slm` extension)**: Held by product decision. Phase 2 (`M2.4`) already ships deterministic `weave ask` query routing; adding a free-form prose/refactoring local model worker requires explicit model-artifact provisioning and RBAC-keyed response caching off the default developer path.
+- [x] **P5.1 — Generative Local Q&A Worker (`slm` extension)**: Done. `weave ask --generate` explains an already-executed, already-masked result in 2-4 sentences of plain English via the local model, cached per `(identity, model, query, result)`, restricted to `<=2B`-parameter models (`qwen2.5-coder-0.5b`, `qwen2.5-coder-1.5b`) until a prose-quality gate exists for the larger registry entries. `--as` now reaches `weave ask` at all (it previously had none), excluding RBAC-invisible symbols outright from routing/grounding before prompt assembly — verified via a real CLI run (a masked identity's question naming a hidden symbol fails to route, and the symbol never surfaces).
+- [x] **P5.1 — real-model verification**: Done. Pulled a real `qwen2.5-coder-0.5b` GGUF (`weave slm pull`, checksum verified against the publisher's HF-hosted digest) and ran `--generate` end-to-end against a real local model subprocess. Verification surfaced and fixed two real bugs invisible to the fake-binary harness: (1) current llama.cpp's `llama-cli` is a chat TUI that never exits non-interactively — generation now shells out to the dedicated `llama-completion -no-cnv` one-shot binary instead, with stdin pinned to null so it can never block on a real terminal's input; (2) the subprocess deadline was a single constant sized for 64-token routing calls, too short for 256-token generation on CPU hardware — split into separate `ROUTE_DEADLINE`/`GENERATE_DEADLINE` constants. With both fixed, `--generate` reliably produces real model output with no hang and no timeout. Prose quality from `qwen2.5-coder-0.5b` itself was initially weak and repeated on larger result sets, as was `qwen2.5-coder-1.5b`'s — both with llama.cpp's default `--temp 0` / `repeat_penalty = 1.000` (no penalty at all), a classic greedy-decoding repetition trap independent of model size. Fixed by adding `--repeat-penalty` to `invoke_llama`: `1.1` only reduced the failure mode (it stopped repeating identical sentences but started echoing the prompt's own instruction text instead); `1.3` fixed it for real, confirmed on a real run producing a full, coherent, non-repeating 256-token explanation against `qwen2.5-coder-0.5b`.
 - [ ] **P5.2 — Vision / Architecture Diagram Ingestion**: Held and deferred with no committed timeline; never part of `weave index`.
 
 ---

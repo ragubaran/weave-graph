@@ -1790,6 +1790,70 @@ fn test_cli_rbac_masks_consistently_across_query_report_export_and_mcp() {
     }
 }
 
+/// P5.1: `weave ask`'s router/grounding must never see a symbol an
+/// identity has no visibility into at all, not merely redact it after
+/// the fact. A masked identity's question naming the hidden symbol
+/// routes nowhere (fails before any query ever runs, and the symbol
+/// name never appears in the output); an internal identity's same
+/// question routes and executes normally.
+#[test]
+#[cfg(all(feature = "slm", feature = "rbac"))]
+fn test_cli_ask_routing_excludes_rbac_hidden_symbols_before_grounding() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("main.rs"),
+        "pub fn public_entry() { secret_helper(); }\nfn secret_helper() {}\n",
+    )
+    .unwrap();
+
+    Command::cargo_bin("weave")
+        .unwrap()
+        .current_dir(root)
+        .arg("init")
+        .assert()
+        .success();
+    std::fs::write(
+        root.join(".weave/config.toml"),
+        "mode = \"single\"\n\n[rbac.users]\nalice = [\"internal\"]\nbob = []\n",
+    )
+    .unwrap();
+    Command::cargo_bin("weave")
+        .unwrap()
+        .current_dir(root)
+        .arg("index")
+        .assert()
+        .success();
+
+    let bob_out = Command::cargo_bin("weave")
+        .unwrap()
+        .current_dir(root)
+        .args(["ask", "who calls secret_helper?", "--as", "bob"])
+        .output()
+        .unwrap();
+    assert!(
+        !bob_out.status.success(),
+        "bob must not be able to route to a symbol he cannot see"
+    );
+    let bob_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&bob_out.stdout),
+        String::from_utf8_lossy(&bob_out.stderr)
+    );
+    assert!(
+        !bob_text.contains("secret_helper"),
+        "the hidden symbol name must never surface, even in an error: {bob_text}"
+    );
+
+    Command::cargo_bin("weave")
+        .unwrap()
+        .current_dir(root)
+        .args(["ask", "who calls secret_helper?", "--as", "alice"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("callers(secret_helper)"));
+}
+
 /// Through the real binary: a policy declaring a boundary the repo
 /// violates blocks (non-zero exit, the CI gate), and the same repo under
 /// a compliant policy does not.
