@@ -2,9 +2,11 @@
 # Installs the prebuilt `llama-completion` binary (+ its shared libs) that
 # `weave ask --generate` shells out to, for macOS/Linux. No checksum file
 # is published upstream for these archives (verified against the GitHub
-# API at authoring time) -- this is a convenience path verified only by
-# TLS, not by content hash. For a checksum-equivalent trust level, build
-# from source instead: see docs/product/slm-feature.md.
+# API at authoring time) -- by default this is a convenience path verified
+# only by TLS, not by content hash. Set LLAMA_CPP_SHA256 to a digest you
+# trust (e.g. one you computed yourself from a prior verified download) to
+# have this script check the archive against it before installing,
+# matching `weave slm pull --sha256`'s checksum-or-refuse discipline.
 set -euo pipefail
 
 BIN_NAME="llama-completion"
@@ -53,10 +55,14 @@ fi
 
 URL="https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/llama-${TAG}-bin-${ASSET}.tar.gz"
 
-echo "WARNING: upstream llama.cpp publishes no checksum file for this archive."
-echo "  This download is verified by TLS only, not by a content hash."
-echo "  For a checksum-equivalent trust level, build from source instead:"
-echo "  see docs/product/slm-feature.md."
+if [ -n "${LLAMA_CPP_SHA256:-}" ]; then
+    echo "LLAMA_CPP_SHA256 set -- archive will be checksum-verified before install."
+else
+    echo "WARNING: upstream llama.cpp publishes no checksum file for this archive."
+    echo "  This download is verified by TLS only, not by a content hash."
+    echo "  Set LLAMA_CPP_SHA256=<digest> to verify against a hash you trust,"
+    echo "  or build from source instead: see docs/product/slm-feature.md."
+fi
 echo
 echo "Fetching $URL ..."
 
@@ -68,6 +74,21 @@ if ! curl -fL --retry 3 -o "$TMP/archive.tar.gz" "$URL"; then
     echo "  Check https://github.com/ggml-org/llama.cpp/releases for the current tag" >&2
     echo "  and retry with: LLAMA_CPP_TAG=<tag> $0" >&2
     exit 1
+fi
+
+if [ -n "${LLAMA_CPP_SHA256:-}" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL="$(sha256sum "$TMP/archive.tar.gz" | cut -d' ' -f1)"
+    else
+        ACTUAL="$(shasum -a 256 "$TMP/archive.tar.gz" | cut -d' ' -f1)"
+    fi
+    EXPECTED="$(printf '%s' "$LLAMA_CPP_SHA256" | tr '[:upper:]' '[:lower:]')"
+    if [ "$ACTUAL" != "$EXPECTED" ]; then
+        echo "ERROR: checksum mismatch -- expected $EXPECTED, got $ACTUAL." >&2
+        echo "  Archive removed, nothing installed." >&2
+        exit 1
+    fi
+    echo "Checksum verified."
 fi
 
 tar -xzf "$TMP/archive.tar.gz" -C "$TMP"

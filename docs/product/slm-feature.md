@@ -85,11 +85,15 @@ export WEAVE_LLM_BIN="$HOME/.cache/weave/runtime/llama-completion"
 Downloads the current `llama.cpp` release's prebuilt archive, verifies it
 actually contains `llama-completion` before installing, and skips entirely
 if a `llama-completion` is already on `PATH`. **Upstream publishes no
-checksum file for these archives** — this path is verified by TLS only,
-not by content hash. It warns loudly about that before downloading, warns
-(and exits non-zero) on an unsupported OS/arch rather than guessing a URL,
-and errors clearly if a given release's archive turns out not to ship the
-binary rather than installing something else silently.
+checksum file for these archives** — by default this path is verified by
+TLS only, not by content hash. It warns loudly about that before
+downloading, warns (and exits non-zero) on an unsupported OS/arch rather
+than guessing a URL, and errors clearly if a given release's archive turns
+out not to ship the binary rather than installing something else silently.
+Set `LLAMA_CPP_SHA256=<digest>` (alongside a pinned `LLAMA_CPP_TAG=<tag>`)
+to have it verify the archive against a hash you trust before installing —
+same checksum-or-refuse discipline as `weave slm pull --sha256`, just
+opt-in here since there's no publisher-hosted digest to default to.
 
 **Verified (build from source, any platform)**:
 
